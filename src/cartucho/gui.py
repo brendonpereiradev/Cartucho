@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__, settings
+from . import __version__, settings, updater
 from .client import CartuchoError, RemoteEntry, SwitchFTP, human_size, normalize_remote, plan_uploads
 from .icons import icon, pixmap
 from .install import (
@@ -100,6 +100,10 @@ QMainWindow, #root {{ background: {BG}; }}
 #sidebar {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 #brand {{ font-size: 20px; font-weight: 700; }}
 #brandSub {{ color: {MUTED}; font-size: 11px; }}
+#updateLine {{ color: {MUTED}; font-size: 11px; padding: 2px 2px; }}
+#updateLine[kind="ok"] {{ color: {GREEN}; }}
+#updateLine[kind="info"] {{ color: {BLUE}; }}
+#updateLine[kind="bad"] {{ color: {AMBER}; }}
 #navButton {{
     text-align: left; padding: 10px 14px; border: none; border-radius: 10px;
     background: transparent; color: {MUTED}; font-weight: 600;
@@ -252,6 +256,8 @@ class Bridge(QObject):
     send_done = Signal(str, bool)
     listing = Signal(str, object)
     connection = Signal(object)
+    update_status = Signal(str, str)  # texto, tipo (ok, info, bad)
+    update_ready = Signal(str, str)  # arquivo baixado, versão
 
 
 class DropFrame(QFrame):
@@ -1114,7 +1120,11 @@ class MainWindow(QMainWindow):
         brand.addLayout(brand_text)
         brand.addStretch()
         side_layout.addLayout(brand)
-        side_layout.addSpacing(24)
+        self.update_line = label("", "updateLine")
+        self.update_line.setWordWrap(True)
+        self.update_line.hide()
+        side_layout.addWidget(self.update_line)
+        side_layout.addSpacing(18)
 
         self.pages = QStackedWidget()
         self.install_page = InstallPage(self)
@@ -1160,6 +1170,10 @@ class MainWindow(QMainWindow):
         outer.addWidget(side)
         outer.addWidget(self.pages, stretch=1)
         self.bridge.connection.connect(self.on_connection)
+        self.bridge.update_status.connect(self.on_update_status)
+        self.bridge.update_ready.connect(self.on_update_ready)
+        self.pending_update: Optional[Path] = None
+        self.update_thread: Optional[threading.Thread] = None
         self.go_to(0)
 
     def go_to(self, index: int) -> None:
@@ -1229,6 +1243,84 @@ class MainWindow(QMainWindow):
             f"Porta {install_port} (instalação do DBI): {'ok' if result.get(install_port) else 'sem resposta'}"
         )
 
+    # ------------------------------------------------------------------
+    # Atualização automática
+    # ------------------------------------------------------------------
+    def start_update_check(
+        self,
+        api_url: str = updater.API_URL,
+        allowed_hosts: frozenset[str] = updater.ALLOWED_HOSTS,
+        executable: Optional[Path] = None,
+    ) -> None:
+        """Procura versão nova no GitHub sem travar a janela."""
+        target = executable if executable is not None else updater.running_executable()
+        self.update_target = target
+        updater.cleanup_old(target)
+
+        def work():
+            try:
+                release = updater.check(api_url=api_url, allowed_hosts=allowed_hosts)
+                if release is None:
+                    updater.log(f"Versão {__version__} já é a mais nova.")
+                    self.bridge.update_status.emit("Você está na versão mais nova", "ok")
+                    return
+                if target is None:
+                    updater.log(f"Versão {release.version_text} disponível (rodando pelo código).")
+                    self.bridge.update_status.emit(
+                        f"Versão {release.version_text} disponível no GitHub (git pull e pip install .)", "info"
+                    )
+                    return
+                self.bridge.update_status.emit(f"Baixando a versão {release.version_text}...", "info")
+                new_file = updater.download(release, target.parent, allowed_hosts=allowed_hosts)
+                updater.log(f"Versão {release.version_text} baixada e conferida (SHA-256).")
+                self.bridge.update_ready.emit(str(new_file), release.version_text)
+            except updater.UpdateError as exc:
+                updater.log(f"Atualização: {exc}")
+                self.bridge.update_status.emit("Não deu para procurar atualização agora", "bad")
+            except Exception as exc:  # nunca deixa a atualização derrubar o app
+                updater.log(f"Atualização, erro inesperado: {exc!r}")
+                self.bridge.update_status.emit("Não deu para procurar atualização agora", "bad")
+
+        self.update_thread = threading.Thread(target=work, daemon=True)
+        self.update_thread.start()
+
+    def on_update_status(self, text: str, kind: str) -> None:
+        self.update_line.setText(text)
+        set_prop(self.update_line, "kind", kind)
+        self.update_line.show()
+
+    def on_update_ready(self, path: str, version: str) -> None:
+        self.pending_update = Path(path)
+        if self.install_page.running or self.files_page_busy():
+            # Não interrompe a fila: troca quando fechar.
+            self.on_update_status(f"Versão {version} pronta, entra quando você fechar o Cartucho", "info")
+            return
+        self.on_update_status(f"Atualizando para a versão {version}...", "info")
+        if self.install_update(relaunch=True):
+            QApplication.instance().quit()
+
+    def files_page_busy(self) -> bool:
+        return bool(getattr(self.files_page, "busy", False))
+
+    def install_update(self, relaunch: bool) -> bool:
+        """Troca o .exe pela versão baixada. Devolve True se trocou."""
+        new_file, target = self.pending_update, getattr(self, "update_target", None)
+        if new_file is None or target is None:
+            return False
+        self.pending_update = None
+        try:
+            updater.apply(new_file, target)
+            updater.log(f"Executável trocado em {target}.")
+            if relaunch:
+                self.save_config()
+                self.server_page.stop()
+                updater.relaunch(target)
+            return True
+        except (updater.UpdateError, OSError) as exc:
+            updater.log(f"Atualização: {exc}")
+            self.on_update_status("Não consegui aplicar a atualização, tento de novo na próxima vez", "bad")
+            return False
+
     def closeEvent(self, event):  # noqa: N802
         if self.install_page.running:
             answer = QMessageBox.question(self, "Cartucho", "A fila ainda está rodando. Fechar mesmo assim?")
@@ -1238,6 +1330,8 @@ class MainWindow(QMainWindow):
             self.install_page.stop_flag.set()
         self.save_config()
         self.server_page.stop()
+        if self.pending_update is not None:
+            self.install_update(relaunch=False)
         event.accept()
 
 
@@ -1255,6 +1349,7 @@ def main() -> int:
     app = create_app()
     window = MainWindow()
     window.show()
+    window.start_update_check()
     return app.exec()
 
 

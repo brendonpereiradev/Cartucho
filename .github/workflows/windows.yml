@@ -1,11 +1,16 @@
 name: app-windows
 
 # Gera o Cartucho.exe (um arquivo só, abre com dois cliques).
-# Roda quando você cria uma tag v* ou pelo botão "Run workflow" na aba Actions.
+# - "Run workflow" na aba Actions: só gera o .exe como artefato.
+# - Tag v* (ex: v0.3.0): gera o .exe e publica um Release com o .exe e o
+#   SHA-256. É desse Release que o Cartucho baixa a atualização sozinho.
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
   exe:
@@ -16,8 +21,33 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install . pyinstaller
+      - name: Conferir se a tag bate com a versão do código
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(python -c "import cartucho; print(cartucho.__version__)")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "A tag $GITHUB_REF_NAME não bate com a versão $version do código."
+            exit 1
+          fi
       - run: pyinstaller --noconfirm --onefile --windowed --name Cartucho packaging/cartucho_app.py
+      - name: Calcular o SHA-256
+        shell: bash
+        run: |
+          cd dist
+          sha256sum Cartucho.exe > Cartucho.exe.sha256
+          cat Cartucho.exe.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: Cartucho-windows
-          path: dist/Cartucho.exe
+          path: |
+            dist/Cartucho.exe
+            dist/Cartucho.exe.sha256
+      - name: Publicar o Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/Cartucho.exe dist/Cartucho.exe.sha256 \
+            --title "Cartucho $GITHUB_REF_NAME" --generate-notes

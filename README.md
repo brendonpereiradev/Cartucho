@@ -19,7 +19,7 @@ A interface é feita com [PySide6](https://doc.qt.io/qtforpython-6/) (Qt), com t
 
 ### Windows (arquivo .exe)
 
-O repositório tem uma automação no GitHub Actions que gera o `Cartucho.exe`. Na aba **Actions**, abra **app-windows**, clique em **Run workflow** e, quando terminar, baixe o artefato **Cartucho-windows**. É só dar dois cliques no `Cartucho.exe`.
+Baixe o `Cartucho.exe` da página **Releases** do repositório e dê dois cliques. Ele se atualiza sozinho (veja abaixo), então só precisa baixar uma vez.
 
 ### Rodando pelo código (Windows, Linux ou macOS)
 
@@ -34,6 +34,18 @@ pip install .
 ```
 
 Depois disso, para abrir a janela: `cartucho` (ou `python -m cartucho`).
+
+## Atualização automática
+
+Toda vez que abre, o Cartucho pergunta ao GitHub qual é o último Release deste repositório. Não precisa clicar em nada:
+
+- **No Cartucho.exe**: se tiver versão nova, ele baixa o .exe novo para a mesma pasta, confere o SHA-256 publicado no Release, troca o arquivo e abre de novo já atualizado. Se a fila de instalação estiver rodando, ele espera e troca quando você fechar.
+- **Rodando pelo código**: ele só avisa na barra da esquerda que tem versão nova (aí é `git pull` e `pip install .`).
+- **Sem internet ou com erro**: abre normal e anota o motivo em `~/.cartucho/atualizacao.log`.
+
+A consulta é anônima, sem token dentro do app. Por isso **só funciona com o repositório público**: com ele privado, o GitHub responde que não achou nada e o Cartucho só anota isso no log.
+
+Para lançar uma versão nova: mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml`, faça o commit e crie a tag com o mesmo número (por exemplo `git tag v0.4.0` e `git push origin v0.4.0`). O GitHub Actions gera o .exe, calcula o SHA-256 e publica o Release.
 
 ## No Switch
 
@@ -109,6 +121,7 @@ src/cartucho/
   install.py   fila de instalação, ordem base/atualização/DLC
   serve.py     servidor HTTP para o Home server do DBI
   settings.py  guarda IP, portas e pastas
+  updater.py   atualização automática pelo GitHub Releases
 packaging/     entrada usada para gerar o .exe
 tests/         testes com pytest
 ```

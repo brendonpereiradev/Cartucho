@@ -82,7 +82,7 @@ jobs:
       - if: steps.versao.outputs.build == 'true'
         run: pip install . pyinstaller
       - if: steps.versao.outputs.build == 'true'
-        run: pyinstaller --noconfirm --onefile --windowed --name Cartucho --icon packaging/cartucho.ico packaging/cartucho_app.py
+        run: pyinstaller --noconfirm --onefile --windowed --name Cartucho --icon packaging/cartucho.ico --add-data "src/cartucho/fonts:cartucho/fonts" packaging/cartucho_app.py
       - name: Calcular o SHA-256
         if: steps.versao.outputs.build == 'true'
         shell: bash

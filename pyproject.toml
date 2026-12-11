@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cartucho"
-version = "0.3.2"
+version = "0.4.0"
 description = "Envia arquivos do PC para o Nintendo Switch por FTP na rede local, com fila de instalação pelo DBI"
 readme = "README.md"
 license = { text = "MIT" }
@@ -29,6 +29,9 @@ Repository = "https://github.com/brendonpereiradev/cartucho"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+cartucho = ["fonts/*.ttf", "fonts/OFL.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

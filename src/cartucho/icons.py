@@ -42,7 +42,7 @@ def _svg(name: str, color: str, stroke: float) -> bytes:
 
 
 @lru_cache(maxsize=None)
-def pixmap(name: str, color: str = "#e8eaed", size: int = 18, stroke: float = 2.0) -> QPixmap:
+def pixmap(name: str, color: str = "#ecebe7", size: int = 18, stroke: float = 2.0) -> QPixmap:
     # Desenha em dobro para ficar nítido em telas de alta densidade.
     scale = 2
     renderer = QSvgRenderer(QByteArray(_svg(name, color, stroke)))
@@ -55,48 +55,39 @@ def pixmap(name: str, color: str = "#e8eaed", size: int = 18, stroke: float = 2.
     return image
 
 
-def icon(name: str, color: str = "#e8eaed", size: int = 18) -> QIcon:
+def icon(name: str, color: str = "#ecebe7", size: int = 18) -> QIcon:
     return QIcon(pixmap(name, color, size))
 
 
-# Logo do Cartucho (mesmo desenho de docs/brand/cartucho-mark.svg e
-# cartucho-mark-small.svg; a versão pequena fica legível em 16 a 32 px).
-BRAND_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
-  <title id="t">Cartucho</title>
-  <defs>
-    <linearGradient id="ct-tile" x1="0" y1="0" x2="0" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#1e222a"/>
-      <stop offset="1" stop-color="#0f1115"/>
-    </linearGradient>
-    <linearGradient id="ct-edge" x1="0" y1="0" x2="128" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#19c3e6"/>
-      <stop offset="1" stop-color="#ff3b47"/>
-    </linearGradient>
-  </defs>
-  <rect width="128" height="128" rx="28" fill="url(#ct-tile)"/>
-  <path d="M40 18 H78 L90 30 V94 A6 6 0 0 1 84 100 H44 A6 6 0 0 1 38 94 V24 A6 6 0 0 1 44 18 Z" fill="#e8eaed"/>
-  <rect x="45" y="30" width="38" height="40" rx="4" fill="#272c35"/>
-  <rect x="49" y="36" width="15" height="28" rx="3" fill="#ff3b47"/>
-  <rect x="64" y="36" width="15" height="28" rx="3" fill="#19c3e6"/>
-  <g fill="#8b929e">
-    <rect x="47" y="84" width="4" height="9" rx="1.5"/>
-    <rect x="55" y="84" width="4" height="9" rx="1.5"/>
-    <rect x="63" y="84" width="4" height="9" rx="1.5"/>
-    <rect x="71" y="84" width="4" height="9" rx="1.5"/>
-    <rect x="79" y="84" width="4" height="9" rx="1.5"/>
-  </g>
-  <rect x="30" y="110" width="68" height="6" rx="3" fill="url(#ct-edge)"/>
-  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="url(#ct-edge)" stroke-opacity="0.55" stroke-width="3"/>
+# Logo do Cartucho (mesmo desenho de docs/brand/cartucho-mark*.svg).
+# Três desenhos: o completo a partir de 40 px, um mais simples de 21 a 40 px
+# e um só com o cartucho e a etiqueta para 16 a 20 px.
+BRAND_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#FF4F28"/>
+  <path d="M28 18H82L100 36V110H28Z" fill="#131211"/>
+  <rect x="38" y="30" width="48" height="50" fill="#FF4F28"/>
+  <path d="M58 38H66V56H74L62 70L50 56H58Z" fill="#131211"/>
+  <path d="M40 92h8v18h-8zM56 92h8v18h-8zM72 92h8v18h-8z" fill="#FF4F28"/>
 </svg>"""
 
-BRAND_SMALL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
-  <title id="t">Cartucho</title>
-  <rect width="128" height="128" rx="26" fill="#171a20"/>
-  <path d="M30 10 H82 L100 28 V110 A8 8 0 0 1 92 118 H36 A8 8 0 0 1 28 110 V18 A8 8 0 0 1 36 10 Z" fill="#e8eaed"/>
-  <rect x="38" y="30" width="26" height="52" rx="5" fill="#ff3b47"/>
-  <rect x="64" y="30" width="26" height="52" rx="5" fill="#19c3e6"/>
-  <rect x="40" y="96" width="48" height="10" rx="5" fill="#8b929e"/>
+BRAND_SMALL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#FF4F28"/>
+  <path d="M7 3H20L25 8V29H7Z" fill="#131211"/>
+  <rect x="10" y="7" width="12" height="13" fill="#FF4F28"/>
+  <path d="M14.5 9H17.5V13.5H20L16 18L12 13.5H14.5Z" fill="#131211"/>
 </svg>"""
+
+BRAND_TINY_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect width="16" height="16" rx="3" fill="#FF4F28"/>
+  <path d="M3 1H10L13 4V15H3Z" fill="#131211"/>
+  <rect x="5" y="3" width="6" height="6" fill="#FF4F28"/>
+</svg>"""
+
+
+def _brand_svg(size: int) -> str:
+    if size <= 20:
+        return BRAND_TINY_SVG
+    return BRAND_SMALL_SVG if size <= 40 else BRAND_SVG
 
 
 def _render(svg: str, size: int) -> QPixmap:
@@ -114,7 +105,7 @@ def _render(svg: str, size: int) -> QPixmap:
 def brand_pixmap(size: int) -> QPixmap:
     """Logo do Cartucho no tamanho pedido, nítida em telas de alta densidade."""
     scale = 2
-    image = _render(BRAND_SMALL_SVG if size <= 32 else BRAND_SVG, size * scale)
+    image = _render(_brand_svg(size), size * scale)
     image.setDevicePixelRatio(scale)
     return image
 
@@ -122,6 +113,6 @@ def brand_pixmap(size: int) -> QPixmap:
 def brand_icon() -> QIcon:
     """Ícone da janela e da barra de tarefas, com vários tamanhos."""
     result = QIcon()
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        result.addPixmap(_render(BRAND_SMALL_SVG if size <= 32 else BRAND_SVG, size))
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        result.addPixmap(_render(_brand_svg(size), size))
     return result

@@ -16,7 +16,7 @@ O **Cartucho** manda arquivos do computador para o Nintendo Switch pela rede de 
 
 O Cartucho só transfere arquivos que você já tem no seu computador (seus dumps, saves, homebrew, mods). Ele não baixa, não indica e não distribui jogos.
 
-O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro), `icons.py` (ícones em SVG), `client.py` (conexão FTP, listar, criar pasta, enviar), `install.py` (fila de instalação e ordem base, atualização e DLC), `serve.py` (servidor HTTP para o Home server do DBI), `settings.py` (guarda IP, portas e pastas) e `updater.py` (atualização automática pelo GitHub Releases). A pasta `packaging/` tem a entrada usada para gerar o .exe e `tests/` tem os testes com pytest.
+O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro e as fontes IBM Plex em `fonts/`), `icons.py` (ícones em SVG), `client.py` (conexão FTP, listar, criar pasta, enviar), `install.py` (fila de instalação e ordem base, atualização e DLC), `serve.py` (servidor HTTP para o Home server do DBI), `settings.py` (guarda IP, portas e pastas) e `updater.py` (atualização automática pelo GitHub Releases). A pasta `packaging/` tem a entrada usada para gerar o .exe e `tests/` tem os testes com pytest.
 
 ---
 

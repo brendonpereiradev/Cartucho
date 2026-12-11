@@ -16,8 +16,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QPalette
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -60,11 +59,9 @@ from .client import (
     plan_uploads,
     probe,
 )
-from .icons import brand_icon, brand_pixmap, icon, pixmap
+from .icons import brand_icon, brand_pixmap, icon
 from .install import (
-    BASE,
     DEFAULT_STATE_FILE,
-    DLC,
     FAILED,
     PENDING,
     RETRYING,
@@ -72,7 +69,6 @@ from .install import (
     SENT,
     SKIPPED,
     STOPPED,
-    UPDATE,
     InstallState,
     find_installables,
     group_queue,
@@ -84,100 +80,127 @@ from .serve import dbi_config_line, local_ip, make_server
 # ----------------------------------------------------------------------
 # Visual
 # ----------------------------------------------------------------------
-BG = "#0f1115"
-SURFACE = "#171a20"
-SURFACE_2 = "#1e222a"
-BORDER = "#272c35"
-TEXT = "#e8eaed"
-MUTED = "#8b929e"
-RED = "#ff3b47"  # vermelho do Joy-Con, um pouco mais suave
-BLUE = "#19c3e6"  # azul do Joy-Con
-GREEN = "#36d07f"
-AMBER = "#f5b14c"
-PURPLE = "#a78bfa"
+# Uma cor de destaque só (laranja de sinal) sobre grafite quente. Sem
+# gradiente, sem sombra, sem cartão arredondado: linhas finas separam as
+# partes, como numa etiqueta técnica. Números, tamanhos e situações vão em
+# fonte mono; o resto em IBM Plex Sans (as duas vêm junto, licença OFL).
+BG = "#131211"
+SIDEBAR = "#0d0c0b"
+RAISED = "#1b1a18"
+SELECTED = "#23211e"
+LINE = "#2a2826"
+LINE_STRONG = "#3a3835"
+TEXT = "#ecebe7"
+TEXT_SOFT = "#c9c6bf"
+MUTED = "#8f8b84"
+FAINT = "#5f5b55"
+ACCENT = "#ff4f28"
+ACCENT_HOVER = "#ff6a48"
+ON_ACCENT = "#160b07"
+OK = "#9ccf7f"
 
-KIND_COLORS = {BASE: BLUE, UPDATE: AMBER, DLC: PURPLE}
 STATUS_COLORS = {
-    PENDING: MUTED,
-    SENDING: BLUE,
-    RETRYING: AMBER,
-    SENT: GREEN,
-    SKIPPED: MUTED,
-    FAILED: RED,
-    STOPPED: AMBER,
+    PENDING: FAINT,
+    SENDING: ACCENT,
+    RETRYING: ACCENT,
+    SENT: OK,
+    SKIPPED: FAINT,
+    FAILED: ACCENT,
+    STOPPED: MUTED,
 }
 
+FONT_DIR = Path(__file__).with_name("fonts")
+SANS = "IBM Plex Sans"
+MONO = "IBM Plex Mono"
+
 STYLE = f"""
-* {{ color: {TEXT}; font-size: 13px; }}
-QMainWindow, #root {{ background: {BG}; }}
-#sidebar {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
-#brand {{ font-size: 20px; font-weight: 700; }}
-#brandSub {{ color: {MUTED}; font-size: 11px; }}
-#updateLine {{ color: {MUTED}; font-size: 11px; padding: 2px 2px; }}
-#updateLine[kind="ok"] {{ color: {GREEN}; }}
-#updateLine[kind="info"] {{ color: {BLUE}; }}
-#updateLine[kind="bad"] {{ color: {AMBER}; }}
+QWidget {{ color: {TEXT}; }}
+QMainWindow, #root, QStackedWidget > QWidget {{ background: {BG}; }}
+#sidebar {{ background: {SIDEBAR}; border-right: 1px solid {LINE}; }}
+#pageSub, #hint {{ color: {MUTED}; }}
+#eyebrow {{ color: {FAINT}; }}
+#mono {{ color: {MUTED}; }}
+#brandSub {{ color: {FAINT}; }}
+#steps {{ color: {FAINT}; }}
+#rule {{ background: {LINE}; border: none; }}
+#updateLine {{ color: {FAINT}; }}
+#updateLine[kind="info"] {{ color: {ACCENT}; }}
+#updateLine[kind="bad"] {{ color: {MUTED}; }}
+
 #navButton {{
-    text-align: left; padding: 10px 14px; border: none; border-radius: 10px;
-    background: transparent; color: {MUTED}; font-weight: 600;
+    text-align: left; padding: 9px 14px 9px 16px; border: none; border-left: 2px solid transparent;
+    border-radius: 0; background: transparent; color: {MUTED}; font-weight: 500;
 }}
-#navButton:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
-#navButton:checked {{ background: {SURFACE_2}; color: {TEXT}; }}
-#pageTitle {{ font-size: 24px; font-weight: 700; }}
-#pageSub {{ color: {MUTED}; }}
-#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
-#cardTitle {{ font-weight: 700; font-size: 14px; }}
-#hint {{ color: {MUTED}; font-size: 12px; }}
-#chip {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 12px;
-    padding: 4px 12px; color: {MUTED}; font-size: 12px;
-}}
-#pillOk {{ background: rgba(54,208,127,0.14); color: {GREEN}; border-radius: 11px; padding: 3px 10px; font-weight: 600; font-size: 12px; }}
-#pillOff {{ background: rgba(139,146,158,0.14); color: {MUTED}; border-radius: 11px; padding: 3px 10px; font-weight: 600; font-size: 12px; }}
-#pillBad {{ background: rgba(255,59,71,0.14); color: {RED}; border-radius: 11px; padding: 3px 10px; font-weight: 600; font-size: 12px; }}
+#navButton:hover {{ color: {TEXT}; background: {RAISED}; }}
+#navButton:checked {{ color: {TEXT}; background: {RAISED}; border-left: 2px solid {ACCENT}; }}
+
+#pillOk, #pillBad {{ color: {TEXT}; }}
+#pillOff {{ color: {MUTED}; }}
+
 QLineEdit, QSpinBox {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 9px;
-    padding: 7px 10px; selection-background-color: {BLUE};
+    background: transparent; border: none; border-bottom: 1px solid {LINE_STRONG}; border-radius: 0;
+    padding: 5px 1px; selection-background-color: {ACCENT}; selection-color: {ON_ACCENT};
 }}
-QLineEdit:focus, QSpinBox:focus {{ border: 1px solid {BLUE}; }}
+QLineEdit:hover, QSpinBox:hover {{ border-bottom-color: {FAINT}; }}
+QLineEdit:focus, QSpinBox:focus {{ border-bottom: 1px solid {ACCENT}; }}
+QLineEdit:disabled, QSpinBox:disabled {{ color: {FAINT}; border-bottom-color: {LINE}; }}
+QLineEdit#readout {{ background: {RAISED}; border: 1px solid {LINE}; padding: 7px 10px; color: {TEXT_SOFT}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
+
 QPushButton {{
-    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 9px;
-    padding: 8px 14px; font-weight: 600;
+    background: transparent; border: 1px solid {LINE_STRONG}; border-radius: 3px;
+    padding: 6px 12px; font-weight: 500; color: {TEXT};
 }}
-QPushButton:hover {{ border-color: #3a414d; background: #232832; }}
-QPushButton:pressed {{ background: #1a1e25; }}
-QPushButton:disabled {{ color: #5b616b; background: {SURFACE}; }}
-QPushButton#primary {{ background: {RED}; border: none; color: white; padding: 10px 22px; }}
-QPushButton#primary:hover {{ background: #ff525c; }}
-QPushButton#primary:disabled {{ background: #4a2529; color: #b98f93; }}
-QPushButton#accent {{ background: {BLUE}; border: none; color: #04222a; padding: 10px 22px; }}
-QPushButton#accent:hover {{ background: #3fd0ee; }}
-QPushButton#accent:disabled {{ background: #1d4a55; color: #7fa9b3; }}
+QPushButton:hover {{ border-color: {FAINT}; background: {RAISED}; }}
+QPushButton:pressed {{ background: {SIDEBAR}; }}
+QPushButton:disabled {{ color: {FAINT}; border-color: {LINE}; background: transparent; }}
+QPushButton#iconButton {{ padding: 5px; min-width: 18px; }}
+QPushButton#primary {{
+    background: {ACCENT}; border: 1px solid {ACCENT}; color: {ON_ACCENT};
+    padding: 9px 22px; font-weight: 600;
+}}
+QPushButton#primary:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
+QPushButton#primary:pressed {{ background: #e8431f; }}
+QPushButton#primary:disabled {{ background: #2b1a15; border-color: #2b1a15; color: #6e4c41; }}
+QPushButton#link {{ border: none; padding: 2px 0; color: {ACCENT}; background: transparent; font-weight: 600; }}
+QPushButton#link:hover {{ color: {ACCENT_HOVER}; text-decoration: underline; }}
+QPushButton#link:disabled {{ color: {FAINT}; }}
+
 QCheckBox {{ spacing: 8px; color: {MUTED}; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid #3a414d; background: {SURFACE_2}; }}
-QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {BLUE}; }}
+QCheckBox:hover {{ color: {TEXT}; }}
+QCheckBox::indicator {{ width: 12px; height: 12px; border-radius: 0; border: 1px solid {FAINT}; background: transparent; }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+QCheckBox::indicator:disabled {{ border-color: {LINE_STRONG}; }}
+
 QTreeWidget, QListWidget {{ background: transparent; border: none; outline: none; }}
-QTreeWidget::item, QListWidget::item {{ padding: 6px 4px; }}
-QTreeWidget::item:selected, QListWidget::item:selected {{ background: #243042; }}
+QTreeWidget::item, QListWidget::item {{ padding: 5px 4px; border: none; }}
+QTreeWidget::item:hover, QListWidget::item:hover {{ background: {RAISED}; }}
+QTreeWidget::item:selected, QListWidget::item:selected {{ background: {SELECTED}; color: {TEXT}; }}
+QTreeWidget::branch {{ background: transparent; border: none; image: none; }}
 QHeaderView {{ background: transparent; border: none; }}
 QHeaderView::section {{
-    background: transparent; color: {MUTED}; border: none; border-bottom: 1px solid {BORDER};
-    padding: 8px 6px; font-size: 11px; font-weight: 700;
+    background: transparent; color: {FAINT}; border: none; border-bottom: 1px solid {LINE};
+    padding: 6px 4px 7px 4px;
 }}
-QProgressBar {{ background: {SURFACE_2}; border: none; border-radius: 4px; max-height: 8px; }}
-QProgressBar::chunk {{ border-radius: 4px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {BLUE}, stop:1 #6ee7ff); }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px; }}
-QScrollBar::handle:vertical {{ background: #2c323c; border-radius: 3px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {LINE_STRONG}; border-radius: 0; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: {FAINT}; }}
+QScrollBar:horizontal {{ height: 0; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-#dropZone {{ border: 2px dashed #2a303a; border-radius: 14px; background: {SURFACE}; }}
-#dropZone[active="true"] {{ border-color: {BLUE}; background: #13232a; }}
-#banner {{ border-radius: 12px; padding: 12px 16px; font-weight: 600; }}
-#banner[kind="ok"] {{ background: rgba(54,208,127,0.12); color: {GREEN}; border: 1px solid rgba(54,208,127,0.35); }}
-#banner[kind="bad"] {{ background: rgba(255,59,71,0.12); color: {RED}; border: 1px solid rgba(255,59,71,0.35); }}
-#banner[kind="info"] {{ background: rgba(25,195,230,0.10); color: {BLUE}; border: 1px solid rgba(25,195,230,0.30); }}
-QToolTip {{ background: {SURFACE_2}; color: {TEXT}; border: 1px solid {BORDER}; padding: 6px; }}
+
+#dropZone {{ border: 1px solid transparent; background: transparent; }}
+#dropZone[active="true"] {{ border: 1px solid {ACCENT}; background: #1a1311; }}
+
+#banner {{ background: {RAISED}; padding: 10px 14px; border-left: 2px solid {MUTED}; }}
+#banner[kind="ok"] {{ border-left-color: {OK}; }}
+#banner[kind="bad"] {{ border-left-color: {ACCENT}; }}
+#banner[kind="info"] {{ border-left-color: {MUTED}; }}
+
+QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE_STRONG}; padding: 6px 8px; }}
+QMenu {{ background: {RAISED}; border: 1px solid {LINE_STRONG}; }}
+QMenu::item:selected {{ background: {SELECTED}; }}
 """
 
 
@@ -185,56 +208,132 @@ def dark_palette() -> QPalette:
     """Paleta escura para as partes que o estilo não cobre (diálogos, menus)."""
     palette = QPalette()
     for role, color in (
-        (QPalette.Window, SURFACE),
+        (QPalette.Window, BG),
         (QPalette.WindowText, TEXT),
-        (QPalette.Base, SURFACE_2),
-        (QPalette.AlternateBase, SURFACE),
+        (QPalette.Base, RAISED),
+        (QPalette.AlternateBase, BG),
         (QPalette.Text, TEXT),
-        (QPalette.Button, SURFACE_2),
+        (QPalette.Button, RAISED),
         (QPalette.ButtonText, TEXT),
-        (QPalette.Highlight, BLUE),
-        (QPalette.HighlightedText, "#04222a"),
-        (QPalette.ToolTipBase, SURFACE_2),
+        (QPalette.Highlight, ACCENT),
+        (QPalette.HighlightedText, ON_ACCENT),
+        (QPalette.ToolTipBase, RAISED),
         (QPalette.ToolTipText, TEXT),
-        (QPalette.PlaceholderText, MUTED),
+        (QPalette.PlaceholderText, FAINT),
+        (QPalette.Link, ACCENT),
     ):
         palette.setColor(role, QColor(color))
     return palette
 
 
+def load_fonts() -> set[str]:
+    """Registra as fontes que vêm com o Cartucho. Devolve as famílias carregadas."""
+    families: set[str] = set()
+    for file in sorted(FONT_DIR.glob("*.ttf")):
+        font_id = QFontDatabase.addApplicationFont(str(file))
+        if font_id >= 0:
+            families.update(QFontDatabase.applicationFontFamilies(font_id))
+    return families
+
+
+def font(size: float, weight: int = 400, *, mono: bool = False, spacing: float = 0.0) -> QFont:
+    """Fonte da interface em pixels. weight segue o CSS (400, 500, 600)."""
+    result = QFont()
+    result.setFamilies([MONO, "Cascadia Mono", "Consolas", "DejaVu Sans Mono"] if mono
+                       else [SANS, "Segoe UI", "Noto Sans", "DejaVu Sans"])
+    result.setPixelSize(round(size))
+    result.setWeight(QFont.Weight(weight))
+    if spacing:
+        result.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
+    result.setHintingPreference(QFont.PreferNoHinting)
+    return result
+
+
 def pick_font() -> QFont:
-    families = set(QFontDatabase.families())
-    for name in ("Segoe UI Variable Text", "Segoe UI", "Inter", "SF Pro Text", "Roboto", "Noto Sans", "DejaVu Sans"):
-        if name in families:
-            return QFont(name)
-    return QFont()
+    return font(13)
 
 
-def card(*, margins: int = 16, spacing: int = 12) -> tuple[QFrame, QVBoxLayout]:
-    frame = QFrame()
-    frame.setObjectName("card")
+def section(*, spacing: int = 12) -> tuple[QWidget, QVBoxLayout]:
+    """Bloco sem moldura: as partes da tela se separam por linhas finas."""
+    frame = QWidget()
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(margins, margins, margins, margins)
+    layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(spacing)
     return frame, layout
 
 
-def button(text: str, icon_name: Optional[str] = None, *, kind: str = "", color: str = TEXT) -> QPushButton:
+def rule(vertical: bool = False) -> QFrame:
+    line = QFrame()
+    line.setObjectName("rule")
+    if vertical:
+        line.setFixedWidth(1)
+    else:
+        line.setFixedHeight(1)
+    return line
+
+
+def button(text: str, icon_name: Optional[str] = None, *, kind: str = "", color: str = MUTED) -> QPushButton:
     btn = QPushButton(text)
     if kind:
         btn.setObjectName(kind)
+    elif icon_name and not text:
+        btn.setObjectName("iconButton")
     if icon_name:
         btn.setIcon(icon(icon_name, color))
-        btn.setIconSize(QSize(16, 16))
+        btn.setIconSize(QSize(15, 15))
+    btn.setFont(font(13, 600 if kind in ("primary", "link") else 500))
     btn.setCursor(Qt.PointingHandCursor)
     return btn
 
 
+# Tipos de texto: (tamanho, peso, mono, espaçamento entre letras)
+TEXT_STYLES = {
+    "pageTitle": (22, 600, False, -0.2),
+    "pageSub": (13, 400, False, 0),
+    "eyebrow": (10.5, 500, True, 1.4),
+    "hint": (12, 400, False, 0),
+    "mono": (12, 400, True, 0),
+    "brand": (19, 600, True, -0.4),
+    "brandSub": (11, 400, True, 0.4),
+    "updateLine": (11, 400, True, 0),
+    "banner": (13, 500, False, 0),
+    "emptyTitle": (24, 500, False, -0.3),
+    "steps": (11, 500, True, 1.0),
+    "pillOk": (12, 500, True, 0),
+    "pillOff": (12, 500, True, 0),
+    "pillBad": (12, 500, True, 0),
+}
+
+
+class StatusLabel(QLabel):
+    """Texto de situação com um quadradinho colorido na frente."""
+
+    DOT = {"pillOk": OK, "pillOff": FAINT, "pillBad": ACCENT}
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setContentsMargins(15, 0, 0, 0)
+
+    def paintEvent(self, event):  # noqa: N802 (nome do Qt)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.fillRect(QRectF(0, self.height() / 2 - 3.5, 7, 7), QColor(self.DOT.get(self.objectName(), FAINT)))
+        painter.end()
+
+
 def label(text: str = "", name: str = "") -> QLabel:
-    widget = QLabel(text)
+    widget = StatusLabel(text) if name in StatusLabel.DOT else QLabel(text)
     if name:
         widget.setObjectName(name)
+        if name in TEXT_STYLES:
+            size, weight, mono, spacing = TEXT_STYLES[name]
+            widget.setFont(font(size, weight, mono=mono, spacing=spacing))
     return widget
+
+
+def eyebrow(text: str) -> QLabel:
+    """Título pequeno de seção, em mono e caixa alta."""
+    return label(text.upper(), "eyebrow")
 
 
 def restyle(widget: QWidget) -> None:
@@ -255,6 +354,53 @@ def set_pill(pill: QLabel, text: str, name: str) -> None:
 
 def brush(color: str) -> QBrush:
     return QBrush(QColor(color))
+
+
+class SegmentBar(QProgressBar):
+    """Barra de progresso em blocos, um bloco por arquivo da fila.
+
+    Mantém a interface do QProgressBar (setRange, setValue, value); só o
+    desenho muda. Arquivo maior ganha bloco maior.
+    """
+
+    GAP = 3
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.weights: list[int] = []
+        self.setTextVisible(False)
+        self.setRange(0, 1000)
+        self.setFixedHeight(6)
+
+    def set_segments(self, weights: list[int]) -> None:
+        self.weights = [max(int(w), 1) for w in weights][:80]
+        self.update()
+
+    def paintEvent(self, _event):  # noqa: N802 (nome do Qt)
+        painter = QPainter(self)
+        rect = self.rect()
+        span = max(self.maximum() - self.minimum(), 1)
+        filled = (self.value() - self.minimum()) / span if self.value() >= self.minimum() else 0.0
+        weights = self.weights or [1]
+        count = len(weights)
+        gap = self.GAP if count > 1 else 0
+        usable = rect.width() - gap * (count - 1)
+        total = float(sum(weights))
+        # Bloco com pelo menos 4 px para arquivo pequeno não sumir.
+        widths = [max(usable * w / total, 4.0) for w in weights]
+        scale = usable / sum(widths)
+        widths = [w * scale for w in widths]
+        x = float(rect.left())
+        before = 0.0
+        for weight, width in zip(weights, widths):
+            share = weight / total
+            part = min(max((filled - before) / share, 0.0), 1.0) if share else 0.0
+            painter.fillRect(QRectF(x, rect.top(), width, rect.height()), QColor(LINE))
+            if part > 0:
+                painter.fillRect(QRectF(x, rect.top(), width * part, rect.height()), QColor(ACCENT))
+            x += width + gap
+            before += share
+        painter.end()
 
 
 # ----------------------------------------------------------------------
@@ -317,63 +463,88 @@ class InstallPage(QWidget):
         self.state_path = DEFAULT_STATE_FILE
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 24, 28, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 30, 36, 26)
+        root.setSpacing(0)
 
         head = QHBoxLayout()
         titles = QVBoxLayout()
-        titles.setSpacing(2)
+        titles.setSpacing(4)
         titles.addWidget(label("Instalar jogos", "pageTitle"))
-        titles.addWidget(
-            label("Arraste os arquivos. O Cartucho organiza por jogo e o DBI instala um por um.", "pageSub")
-        )
+        titles.addWidget(label("Arraste os arquivos. O Cartucho organiza por jogo e o DBI instala um por um.", "pageSub"))
         head.addLayout(titles)
         head.addStretch()
-        self.summary = label("Fila vazia", "chip")
+        self.summary = label("Fila vazia", "mono")
         head.addWidget(self.summary, alignment=Qt.AlignBottom)
         root.addLayout(head)
+        root.addSpacing(20)
+
+        # Ações da fila
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.btn_add = button("Arquivos", "plus")
+        self.btn_add.clicked.connect(self.pick_files)
+        self.btn_folder = button("Pasta", "folder")
+        self.btn_folder.clicked.connect(self.pick_folder)
+        self.btn_remove = button("Remover", "trash")
+        self.btn_remove.clicked.connect(self.remove_selected)
+        self.btn_clear = button("Limpar", "x")
+        self.btn_clear.clicked.connect(self.clear)
+        for b in (self.btn_add, self.btn_folder):
+            actions.addWidget(b)
+        actions.addSpacing(10)
+        for b in (self.btn_remove, self.btn_clear):
+            actions.addWidget(b)
+        actions.addStretch()
+        root.addLayout(actions)
+        root.addSpacing(14)
 
         # Fila (área de soltar arquivos)
         self.drop = DropFrame()
         self.drop.dropped.connect(self.add_paths)
         drop_layout = QVBoxLayout(self.drop)
-        drop_layout.setContentsMargins(8, 8, 8, 8)
+        drop_layout.setContentsMargins(0, 0, 0, 0)
 
         self.empty = QWidget()
         empty_layout = QVBoxLayout(self.empty)
         empty_layout.setAlignment(Qt.AlignCenter)
-        empty_layout.setSpacing(6)
-        art = QLabel()
-        art.setPixmap(pixmap("download", BLUE, 46, 1.6))
-        art.setAlignment(Qt.AlignCenter)
-        empty_layout.addWidget(art)
-        empty_layout.addSpacing(6)
-        empty_layout.addWidget(label("Solte aqui seus NSP, NSZ, XCI ou XCZ", "cardTitle"), alignment=Qt.AlignCenter)
-        empty_layout.addWidget(
-            label("Pode ser a pasta inteira: base, atualização e DLC entram na ordem certa.", "hint"),
-            alignment=Qt.AlignCenter,
-        )
+        empty_layout.setSpacing(0)
+        empty_layout.addWidget(eyebrow("Fila vazia"), alignment=Qt.AlignCenter)
+        empty_layout.addSpacing(12)
+        empty_layout.addWidget(label("Solte os jogos aqui", "emptyTitle"), alignment=Qt.AlignCenter)
+        empty_layout.addSpacing(8)
+        sub = label("NSP, NSZ, XCI ou XCZ. Pode ser a pasta inteira:\nbase, atualização e DLC entram na ordem certa.", "hint")
+        sub.setAlignment(Qt.AlignCenter)
+        empty_layout.addWidget(sub, alignment=Qt.AlignCenter)
+        empty_layout.addSpacing(22)
         pick_row = QHBoxLayout()
         pick_row.setAlignment(Qt.AlignCenter)
+        pick_row.setSpacing(8)
         empty_files = button("Escolher arquivos", "plus")
         empty_files.clicked.connect(self.pick_files)
         empty_folder = button("Escolher pasta", "folder")
         empty_folder.clicked.connect(self.pick_folder)
         pick_row.addWidget(empty_files)
         pick_row.addWidget(empty_folder)
-        empty_layout.addSpacing(10)
         empty_layout.addLayout(pick_row)
+        empty_layout.addSpacing(40)
+        steps = label("1  SOLTE OS JOGOS     2  NO SWITCH: DBI › RUN FTP SERVER     3  INSTALAR TUDO", "steps")
+        empty_layout.addWidget(steps, alignment=Qt.AlignCenter)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
         self.tree.setHeaderLabels(["JOGO / ARQUIVO", "TIPO", "TAMANHO", "SITUAÇÃO"])
-        self.tree.setIndentation(18)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIndentation(22)
+        self.tree.setItemsExpandable(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setUniformRowHeights(True)
+        self.tree.setFocusPolicy(Qt.NoFocus)
         header = self.tree.header()
+        header.setFont(font(10.5, 500, mono=True, spacing=1.2))
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setStretchLastSection(False)
-        for col, width in ((1, 110), (2, 100), (3, 150)):
+        for col, width in ((1, 120), (2, 104), (3, 150)):
             header.setSectionResizeMode(col, QHeaderView.Fixed)
             header.resizeSection(col, width)
 
@@ -383,35 +554,16 @@ class InstallPage(QWidget):
         drop_layout.addWidget(self.stack)
         root.addWidget(self.drop, stretch=1)
 
-        # Ações da fila
-        actions = QHBoxLayout()
-        self.btn_add = button("Arquivos", "plus")
-        self.btn_add.clicked.connect(self.pick_files)
-        self.btn_folder = button("Pasta", "folder")
-        self.btn_folder.clicked.connect(self.pick_folder)
-        self.btn_remove = button("Remover", "trash")
-        self.btn_remove.clicked.connect(self.remove_selected)
-        self.btn_clear = button("Limpar", "x")
-        self.btn_clear.clicked.connect(self.clear)
-        for b in (self.btn_add, self.btn_folder, self.btn_remove, self.btn_clear):
-            actions.addWidget(b)
-        actions.addStretch()
-        self.skip_installed = QCheckBox("Pular o que já foi instalado")
-        self.skip_installed.setChecked(window.config["skip_installed"])
-        self.skip_installed.toggled.connect(self.refresh_tree)
-        actions.addWidget(self.skip_installed)
-        root.addLayout(actions)
-
         self.banner = label("", "banner")
         self.banner.setWordWrap(True)
         self.banner.hide()
+        root.addSpacing(12)
         root.addWidget(self.banner)
+        root.addSpacing(14)
+        root.addWidget(rule())
+        root.addSpacing(16)
 
-        # Opções + progresso
-        bottom, bottom_layout = card(margins=18, spacing=12)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(6)
+        # Opções, progresso e o botão principal
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(window.config["install_port"])
@@ -422,18 +574,27 @@ class InstallPage(QWidget):
         self.retries = QSpinBox()
         self.retries.setRange(1, 10)
         self.retries.setValue(window.config["retries"])
-        for col, (text, widget, tip) in enumerate(
-            (
-                ("Porta do DBI", self.port, "O DBI instala o que chega na porta 6000."),
-                ("Esperar o DBI ligar", self.wait, "Dá para começar aqui antes de abrir o DBI no Switch."),
-                ("Tentativas por arquivo", self.retries, "Se a conexão cair, tenta de novo."),
-            )
+        self.skip_installed = QCheckBox("Pular o que já foi instalado")
+        self.skip_installed.setChecked(window.config["skip_installed"])
+        self.skip_installed.toggled.connect(self.refresh_tree)
+
+        options = QHBoxLayout()
+        options.setSpacing(0)
+        for text, widget, width, tip in (
+            ("Porta", self.port, 56, "O DBI instala o que chega na porta 6000."),
+            ("Esperar o DBI", self.wait, 64, "Dá para começar aqui antes de abrir o DBI no Switch."),
+            ("Tentativas", self.retries, 28, "Se a conexão cair, tenta de novo."),
         ):
             widget.setToolTip(tip)
-            widget.setFixedWidth(140)
-            grid.addWidget(label(text, "hint"), 0, col)
-            grid.addWidget(widget, 1, col)
-        grid.setColumnStretch(3, 1)
+            widget.setFixedWidth(width)
+            widget.setFont(font(13, 500, mono=True))
+            widget.setAlignment(Qt.AlignLeft)
+            options.addWidget(label(text, "hint"))
+            options.addSpacing(8)
+            options.addWidget(widget)
+            options.addSpacing(22)
+        options.addWidget(self.skip_installed)
+        options.addStretch()
 
         self.btn_retry = button("Tentar de novo as falhas", "refresh")
         self.btn_retry.clicked.connect(self.retry_failed)
@@ -441,21 +602,23 @@ class InstallPage(QWidget):
         self.btn_stop = button("Parar", "stop")
         self.btn_stop.clicked.connect(self.stop)
         self.btn_stop.setEnabled(False)
-        self.btn_install = button("Instalar tudo", "play", kind="primary", color="#ffffff")
+        self.btn_install = button("Instalar tudo", kind="primary")
         self.btn_install.clicked.connect(lambda: self.start())
         self.btn_install.setEnabled(False)
-        grid.addWidget(self.btn_retry, 1, 4)
-        grid.addWidget(self.btn_stop, 1, 5)
-        grid.addWidget(self.btn_install, 1, 6)
-        bottom_layout.addLayout(grid)
+        self.btn_install.setMinimumWidth(150)
+        options.addWidget(self.btn_retry)
+        options.addSpacing(8)
+        options.addWidget(self.btn_stop)
+        options.addSpacing(8)
+        options.addWidget(self.btn_install)
+        root.addLayout(options)
+        root.addSpacing(16)
 
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 1000)
-        self.progress_label = label("Adicione jogos para montar a fila.", "hint")
-        bottom_layout.addWidget(self.progress)
-        bottom_layout.addWidget(self.progress_label)
-        root.addWidget(bottom)
+        self.progress = SegmentBar()
+        root.addWidget(self.progress)
+        root.addSpacing(8)
+        self.progress_label = label("Adicione jogos para montar a fila.", "mono")
+        root.addWidget(self.progress_label)
 
         self.bridge.install_status.connect(self.on_status)
         self.bridge.install_progress.connect(self.on_progress)
@@ -524,12 +687,15 @@ class InstallPage(QWidget):
         position = 0
         total = 0
         pending = 0
+        weights: list[int] = []
+        game_font = font(13, 600)
+        name_font = font(13)
+        mono_font = font(12, 400, mono=True)
+        status_font = font(12, 500, mono=True)
         for group in group_queue(self.files):
             game = QTreeWidgetItem([group.title, "", "", ""])
-            game.setIcon(0, icon("cartridge", RED, 16))
-            font = game.font(0)
-            font.setBold(True)
-            game.setFont(0, font)
+            game.setFont(0, game_font)
+            game.setFlags(game.flags() | Qt.ItemIsSelectable)
             group_size = 0
             for item in group.items:
                 position += 1
@@ -540,20 +706,26 @@ class InstallPage(QWidget):
                 if not done:
                     pending += 1
                     total += size
+                    weights.append(size)
                 row = QTreeWidgetItem([item.path.name, item.kind, human_size(size), status])
                 row.setData(0, Qt.UserRole, str(item.path))
                 row.setToolTip(0, f"{item.path}\nTitle ID: {item.title_id_hex}")
-                row.setIcon(0, icon("file", MUTED, 14))
-                row.setForeground(1, brush(KIND_COLORS[item.kind]))
+                row.setFont(0, name_font)
+                row.setForeground(0, brush(TEXT_SOFT))
+                for col in (1, 2):
+                    row.setFont(col, mono_font)
+                    row.setForeground(col, brush(MUTED))
+                row.setFont(3, status_font)
                 row.setForeground(3, brush(STATUS_COLORS[status]))
                 game.addChild(row)
                 self.rows[position] = row
                 self.sizes[position] = size
             count = len(group.items)
             game.setText(1, f"{count} arquivo" + ("s" if count > 1 else ""))
-            game.setForeground(1, brush(MUTED))
             game.setText(2, human_size(group_size))
-            game.setForeground(2, brush(MUTED))
+            for col in (1, 2):
+                game.setFont(col, mono_font)
+                game.setForeground(col, brush(FAINT))
             self.tree.addTopLevelItem(game)
             game.setExpanded(True)
 
@@ -569,6 +741,7 @@ class InstallPage(QWidget):
             self.progress_label.setText("Adicione jogos para montar a fila.")
         self.btn_install.setEnabled(pending > 0 and not self.running)
         self.btn_retry.hide()
+        self.progress.set_segments(weights)
         self.progress.setValue(0)
 
     # --- Instalação ------------------------------------------------------
@@ -587,7 +760,9 @@ class InstallPage(QWidget):
         self.set_running_ui(True)
         state = self.state()
         self.done_bytes = 0
-        self.total_bytes = sum(f.stat().st_size for f in files if not state.is_done(f))
+        sizes = [f.stat().st_size for f in files if not state.is_done(f)]
+        self.total_bytes = sum(sizes)
+        self.progress.set_segments(sizes)
         self.progress.setValue(0)
         port, wait, retries = self.port.value(), self.wait.value(), self.retries.value()
         positions = {Path(row.data(0, Qt.UserRole)): pos for pos, row in self.rows.items()}
@@ -742,23 +917,25 @@ class FilesPage(QWidget):
         self.busy = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 24, 28, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 30, 36, 26)
+        root.setSpacing(0)
         titles = QVBoxLayout()
-        titles.setSpacing(2)
+        titles.setSpacing(4)
         titles.addWidget(label("Arquivos no SD", "pageTitle"))
         titles.addWidget(
             label("Homebrew, mods e saves direto no cartão SD (ftpd, sys-ftpd ou DBI na porta 5000).", "pageSub")
         )
         root.addLayout(titles)
+        root.addSpacing(22)
 
         panes = QHBoxLayout()
-        panes.setSpacing(16)
+        panes.setSpacing(0)
 
         # PC
-        pc, pc_layout = card()
+        pc, pc_layout = section(spacing=10)
         pc_head = QHBoxLayout()
-        pc_head.addWidget(label("No PC", "cardTitle"))
+        pc_head.setSpacing(6)
+        pc_head.addWidget(eyebrow("No PC"))
         pc_head.addStretch()
         for name, tip, slot in (("plus", "Adicionar arquivos", self.pick_files),
                                 ("folder", "Adicionar pasta", self.pick_folder),
@@ -768,23 +945,30 @@ class FilesPage(QWidget):
             b.clicked.connect(slot)
             pc_head.addWidget(b)
         pc_layout.addLayout(pc_head)
+        pc_layout.addWidget(rule())
         self.drop = DropFrame()
         self.drop.dropped.connect(self.add_paths)
         drop_layout = QVBoxLayout(self.drop)
-        drop_layout.setContentsMargins(6, 6, 6, 6)
+        drop_layout.setContentsMargins(0, 0, 0, 0)
         self.local_list = QListWidget()
         self.local_list.setSelectionMode(QAbstractItemView.NoSelection)
+        self.local_list.setFont(font(13))
         drop_layout.addWidget(self.local_list)
         self.local_hint = label("Arraste arquivos ou pastas para cá", "hint")
         self.local_hint.setAlignment(Qt.AlignCenter)
         drop_layout.addWidget(self.local_hint)
+        drop_layout.addStretch()
         pc_layout.addWidget(self.drop, stretch=1)
         panes.addWidget(pc, stretch=1)
+        panes.addSpacing(24)
+        panes.addWidget(rule(vertical=True))
+        panes.addSpacing(24)
 
         # Switch
-        sw, sw_layout = card()
+        sw, sw_layout = section(spacing=10)
         sw_head = QHBoxLayout()
-        sw_head.addWidget(label("No Switch", "cardTitle"))
+        sw_head.setSpacing(6)
+        sw_head.addWidget(eyebrow("No Switch"))
         sw_head.addStretch()
         self.btn_up = button("", "up")
         self.btn_up.setToolTip("Pasta acima")
@@ -799,37 +983,43 @@ class FilesPage(QWidget):
             sw_head.addWidget(b)
         sw_layout.addLayout(sw_head)
         path_row = QHBoxLayout()
+        path_row.setSpacing(16)
         self.path = QLineEdit(window.config["send_dest"])
+        self.path.setFont(font(13, 500, mono=True))
         self.path.returnPressed.connect(self.refresh)
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(window.config["send_port"])
-        self.port.setFixedWidth(90)
+        self.port.setFixedWidth(56)
+        self.port.setFont(font(13, 500, mono=True))
         self.port.setToolTip("Porta do servidor FTP")
         path_row.addWidget(self.path, stretch=1)
+        path_row.addWidget(label("Porta", "hint"))
         path_row.addWidget(self.port)
         sw_layout.addLayout(path_row)
         self.remote_list = QListWidget()
+        self.remote_list.setFont(font(13))
         self.remote_list.itemDoubleClicked.connect(self.open_item)
         sw_layout.addWidget(self.remote_list, stretch=1)
         panes.addWidget(sw, stretch=1)
         root.addLayout(panes, stretch=1)
 
-        bottom, bottom_layout = card(margins=18)
+        root.addSpacing(14)
+        root.addWidget(rule())
+        root.addSpacing(16)
         row = QHBoxLayout()
         col = QVBoxLayout()
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, 1000)
-        self.status = label("Escolha os arquivos e a pasta de destino.", "hint")
+        col.setSpacing(8)
+        self.progress = SegmentBar()
+        self.status = label("Escolha os arquivos e a pasta de destino.", "mono")
         col.addWidget(self.progress)
         col.addWidget(self.status)
         row.addLayout(col, stretch=1)
-        self.btn_send = button("Enviar para o Switch", "upload", kind="accent", color="#04222a")
+        row.addSpacing(24)
+        self.btn_send = button("Enviar para o Switch", kind="primary")
         self.btn_send.clicked.connect(self.send)
-        row.addWidget(self.btn_send)
-        bottom_layout.addLayout(row)
-        root.addWidget(bottom)
+        row.addWidget(self.btn_send, alignment=Qt.AlignTop)
+        root.addLayout(row)
 
         self.bridge.listing.connect(self.on_listing)
         self.bridge.send_progress.connect(self.on_progress)
@@ -866,7 +1056,7 @@ class FilesPage(QWidget):
         self.local_list.clear()
         for p in self.local:
             is_dir = p.is_dir()
-            item = QListWidgetItem(icon("folder" if is_dir else "file", BLUE if is_dir else MUTED, 16), p.name)
+            item = QListWidgetItem(icon("folder" if is_dir else "file", TEXT_SOFT if is_dir else FAINT, 16), p.name)
             item.setToolTip(str(p))
             self.local_list.addItem(item)
         self.local_hint.setVisible(not self.local)
@@ -972,7 +1162,7 @@ class FilesPage(QWidget):
         for entry in entries:
             text = entry.name if entry.is_dir else f"{entry.name}    {human_size(entry.size)}"
             item = QListWidgetItem(
-                icon("folder" if entry.is_dir else "file", BLUE if entry.is_dir else MUTED, 16), text
+                icon("folder" if entry.is_dir else "file", TEXT_SOFT if entry.is_dir else FAINT, 16), text
             )
             item.setData(Qt.UserRole, entry)
             self.remote_list.addItem(item)
@@ -1001,44 +1191,55 @@ class ServerPage(QWidget):
         self.server = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 24, 28, 24)
-        root.setSpacing(16)
+        root.setContentsMargins(36, 30, 36, 26)
+        root.setSpacing(0)
         titles = QVBoxLayout()
-        titles.setSpacing(2)
+        titles.setSpacing(4)
         titles.addWidget(label("Home server", "pageTitle"))
         titles.addWidget(
             label("Outra forma de instalar: o DBI navega numa pasta do PC e você escolhe na tela do Switch.", "pageSub")
         )
         root.addLayout(titles)
+        root.addSpacing(28)
 
-        box, layout = card(margins=20, spacing=14)
-        layout.addWidget(label("Pasta servida", "cardTitle"))
+        box, layout = section(spacing=12)
+        layout.addWidget(eyebrow("Pasta servida"))
         row = QHBoxLayout()
+        row.setSpacing(16)
         self.folder = QLineEdit(window.config["http_folder"])
         self.folder.setPlaceholderText("Pasta com os jogos")
+        self.folder.setFont(font(13, 500, mono=True))
         pick = button("Escolher", "folder")
         pick.clicked.connect(self.pick)
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(window.config["http_port"])
-        self.port.setFixedWidth(100)
+        self.port.setFixedWidth(56)
+        self.port.setFont(font(13, 500, mono=True))
         self.port.setToolTip("Porta HTTP")
         row.addWidget(self.folder, stretch=1)
         row.addWidget(pick)
+        row.addSpacing(8)
+        row.addWidget(label("Porta", "hint"))
         row.addWidget(self.port)
         layout.addLayout(row)
+        layout.addSpacing(10)
         status_row = QHBoxLayout()
         self.pill = label("Desligado", "pillOff")
         status_row.addWidget(self.pill)
         status_row.addStretch()
-        self.toggle = button("Ligar servidor", "server", kind="accent", color="#04222a")
+        self.toggle = button("Ligar servidor", kind="primary")
         self.toggle.clicked.connect(self.toggle_server)
         status_row.addWidget(self.toggle)
         layout.addLayout(status_row)
         root.addWidget(box)
 
-        cfg, cfg_layout = card(margins=20, spacing=10)
-        cfg_layout.addWidget(label("Linha para o dbi.config", "cardTitle"))
+        root.addSpacing(26)
+        root.addWidget(rule())
+        root.addSpacing(26)
+
+        cfg, cfg_layout = section(spacing=10)
+        cfg_layout.addWidget(eyebrow("Linha para o dbi.config"))
         hint = label(
             "Coloque na seção [Network sources] do dbi.config, no Switch. Depois abra o DBI e escolha Home server.",
             "hint",
@@ -1046,8 +1247,11 @@ class ServerPage(QWidget):
         hint.setWordWrap(True)
         cfg_layout.addWidget(hint)
         line_row = QHBoxLayout()
+        line_row.setSpacing(8)
         self.line = QLineEdit()
+        self.line.setObjectName("readout")
         self.line.setReadOnly(True)
+        self.line.setFont(font(13, 400, mono=True))
         copy = button("Copiar", "copy")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.line.text()))
         line_row.addWidget(self.line, stretch=1)
@@ -1080,7 +1284,6 @@ class ServerPage(QWidget):
         self.main.save_config()
         set_pill(self.pill, f"Ligado em http://{local_ip()}:{self.server.server_address[1]}/", "pillOk")
         self.toggle.setText("Desligar servidor")
-        self.toggle.setIcon(icon("stop", "#04222a"))
 
     def stop(self) -> None:
         if self.server:
@@ -1089,7 +1292,6 @@ class ServerPage(QWidget):
             self.server = None
         set_pill(self.pill, "Desligado", "pillOff")
         self.toggle.setText("Ligar servidor")
-        self.toggle.setIcon(icon("server", "#04222a"))
 
 
 # ----------------------------------------------------------------------
@@ -1104,8 +1306,8 @@ class MainWindow(QMainWindow):
         self.history: list[str] = []
         self.setWindowTitle("Cartucho")
         self.setWindowIcon(brand_icon())
-        self.resize(1120, 740)
-        self.setMinimumSize(960, 640)
+        self.resize(1140, 740)
+        self.setMinimumSize(980, 640)
 
         central = QWidget()
         central.setObjectName("root")
@@ -1117,27 +1319,29 @@ class MainWindow(QMainWindow):
         # Barra lateral
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(236)
+        side.setFixedWidth(240)
         side_layout = QVBoxLayout(side)
-        side_layout.setContentsMargins(16, 22, 16, 18)
-        side_layout.setSpacing(6)
+        side_layout.setContentsMargins(0, 26, 0, 22)
+        side_layout.setSpacing(0)
         brand = QHBoxLayout()
-        brand.setSpacing(10)
+        brand.setContentsMargins(20, 0, 20, 0)
+        brand.setSpacing(11)
         logo = QLabel()
-        logo.setPixmap(brand_pixmap(36))
+        logo.setPixmap(brand_pixmap(30))
         brand.addWidget(logo)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(0)
-        brand_text.addWidget(label("Cartucho", "brand"))
-        brand_text.addWidget(label(f"v{__version__}  ·  FTP para Switch", "brandSub"))
+        brand_text.addWidget(label("cartucho", "brand"))
+        brand_text.addWidget(label(f"v{__version__}", "brandSub"))
         brand.addLayout(brand_text)
         brand.addStretch()
         side_layout.addLayout(brand)
         self.update_line = label("", "updateLine")
         self.update_line.setWordWrap(True)
+        self.update_line.setContentsMargins(20, 10, 20, 0)
         self.update_line.hide()
         side_layout.addWidget(self.update_line)
-        side_layout.addSpacing(18)
+        side_layout.addSpacing(28)
 
         self.pages = QStackedWidget()
         self.install_page = InstallPage(self)
@@ -1145,17 +1349,17 @@ class MainWindow(QMainWindow):
         self.server_page = ServerPage(self)
         self.nav = QButtonGroup(self)
         self.nav_buttons: list[QPushButton] = []
-        for index, (text, icon_name, page) in enumerate(
+        for index, (text, page) in enumerate(
             (
-                ("Instalar jogos", "download", self.install_page),
-                ("Arquivos no SD", "folder", self.files_page),
-                ("Home server", "server", self.server_page),
+                ("Instalar jogos", self.install_page),
+                ("Arquivos no SD", self.files_page),
+                ("Home server", self.server_page),
             )
         ):
             self.pages.addWidget(page)
-            nav = button(f"  {text}", icon_name, kind="navButton", color=MUTED)
+            nav = button(text, kind="navButton")
+            nav.setFont(font(13.5, 500))
             nav.setCheckable(True)
-            nav.setProperty("icon_name", icon_name)
             self.nav.addButton(nav, index)
             self.nav_buttons.append(nav)
             side_layout.addWidget(nav)
@@ -1163,17 +1367,22 @@ class MainWindow(QMainWindow):
         side_layout.addStretch()
 
         # Conexão (vale para todas as telas)
-        conn, conn_layout = card(margins=14, spacing=8)
-        conn_layout.addWidget(label("Seu Switch", "cardTitle"))
+        conn = QWidget()
+        conn_layout = QVBoxLayout(conn)
+        conn_layout.setContentsMargins(20, 18, 20, 0)
+        conn_layout.setSpacing(8)
+        conn_layout.addWidget(eyebrow("Seu Switch"))
         self.host_edit = QLineEdit(self.config["host"])
-        self.host_edit.setPlaceholderText("IP, ex: 192.168.0.50")
+        self.host_edit.setPlaceholderText("192.168.0.50")
+        self.host_edit.setFont(font(15, 500, mono=True))
         self.host_edit.editingFinished.connect(self.save_config)
         conn_layout.addWidget(self.host_edit)
+        conn_layout.addSpacing(4)
         test_row = QHBoxLayout()
         self.pill = label("Não testado", "pillOff")
         test_row.addWidget(self.pill)
         test_row.addStretch()
-        self.btn_test = button("Testar", "wifi")
+        self.btn_test = button("Testar", kind="link")
         self.btn_test.setToolTip("Testa as portas de arquivos e de instalação do DBI")
         self.btn_test.clicked.connect(self.test_connection)
         test_row.addWidget(self.btn_test)
@@ -1182,6 +1391,7 @@ class MainWindow(QMainWindow):
         self.conn_hint.setWordWrap(True)
         self.conn_hint.hide()
         conn_layout.addWidget(self.conn_hint)
+        side_layout.addWidget(rule())
         side_layout.addWidget(conn)
 
         outer.addWidget(side)
@@ -1197,7 +1407,6 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for i, nav in enumerate(self.nav_buttons):
             nav.setChecked(i == index)
-            nav.setIcon(icon(nav.property("icon_name"), RED if i == index else MUTED))
 
     def host(self) -> str:
         host = clean_host(self.host_edit.text())
@@ -1387,6 +1596,7 @@ def create_app(argv: Optional[list[str]] = None) -> QApplication:
     app.setApplicationName("Cartucho")
     app.setWindowIcon(brand_icon())
     app.setStyle("Fusion")
+    load_fonts()
     app.setPalette(dark_palette())
     app.setFont(pick_font())
     app.setStyleSheet(STYLE)

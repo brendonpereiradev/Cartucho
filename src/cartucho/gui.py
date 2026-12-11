@@ -117,6 +117,11 @@ FONT_DIR = Path(__file__).with_name("fonts")
 SANS = "IBM Plex Sans"
 MONO = "IBM Plex Mono"
 
+UPDATE_FAILED = (
+    "Não deu para procurar atualização agora. "
+    f'<a href="{updater.RELEASES_PAGE}" style="color: {ACCENT};">Baixar no GitHub</a>'
+)
+
 STYLE = f"""
 QWidget {{ color: {TEXT}; }}
 QMainWindow, #root, QStackedWidget > QWidget {{ background: {BG}; }}
@@ -1557,6 +1562,7 @@ class MainWindow(QMainWindow):
         side_layout.addLayout(brand)
         self.update_line = label("", "updateLine")
         self.update_line.setWordWrap(True)
+        self.update_line.setOpenExternalLinks(True)
         self.update_line.setContentsMargins(20, 10, 20, 0)
         self.update_line.hide()
         side_layout.addWidget(self.update_line)
@@ -1786,6 +1792,7 @@ class MainWindow(QMainWindow):
         api_url: str = updater.API_URL,
         allowed_hosts: frozenset[str] = updater.ALLOWED_HOSTS,
         executable: Optional[Path] = None,
+        web_url: Optional[str] = updater.WEB_URL,
     ) -> None:
         """Procura versão nova no GitHub sem travar a janela."""
         target = executable if executable is not None else updater.running_executable()
@@ -1794,7 +1801,7 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                release = updater.check(api_url=api_url, allowed_hosts=allowed_hosts)
+                release = updater.check(api_url=api_url, allowed_hosts=allowed_hosts, web_url=web_url)
                 if release is None:
                     updater.log(f"Versão {__version__} já é a mais nova.")
                     self.bridge.update_status.emit("Você está na versão mais nova", "ok")
@@ -1811,10 +1818,10 @@ class MainWindow(QMainWindow):
                 self.bridge.update_ready.emit(str(new_file), release.version_text)
             except updater.UpdateError as exc:
                 updater.log(f"Atualização: {exc}")
-                self.bridge.update_status.emit("Não deu para procurar atualização agora", "bad")
+                self.bridge.update_status.emit(UPDATE_FAILED, "bad")
             except Exception as exc:  # nunca deixa a atualização derrubar o app
                 updater.log(f"Atualização, erro inesperado: {exc!r}")
-                self.bridge.update_status.emit("Não deu para procurar atualização agora", "bad")
+                self.bridge.update_status.emit(UPDATE_FAILED, "bad")
 
         self.update_thread = threading.Thread(target=work, daemon=True)
         self.update_thread.start()

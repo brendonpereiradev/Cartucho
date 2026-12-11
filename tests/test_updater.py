@@ -23,6 +23,8 @@ class FakeGitHub:
         self.sha = hashlib.sha256(NEW_EXE).hexdigest()
         self.status = 200
         self.with_assets = True
+        self.rate_limited = False
+        self.web_ok = True
         self.hits: list[str] = []
         fake = self
 
@@ -35,6 +37,8 @@ class FakeGitHub:
                 if self.path == "/api":
                     if fake.status != 200:
                         self.send_response(fake.status)
+                        if fake.rate_limited:
+                            self.send_header("X-RateLimit-Remaining", "0")
                         self.end_headers()
                         return
                     base = f"http://127.0.0.1:{fake.port}"
@@ -46,9 +50,15 @@ class FakeGitHub:
                         ]
                     body = json.dumps({"tag_name": fake.tag, "draft": False, "prerelease": False, "assets": assets})
                     self._send(body.encode())
-                elif self.path == "/Cartucho.exe":
+                elif self.path == "/releases/latest" and fake.web_ok:
+                    self.send_response(302)
+                    self.send_header("Location", f"/releases/tag/{fake.tag}")
+                    self.end_headers()
+                elif self.path.startswith("/releases/tag/") and fake.web_ok:
+                    self._send(b"<html>release</html>")
+                elif self.path in ("/Cartucho.exe", f"/releases/download/{fake.tag}/Cartucho.exe"):
                     self._send(fake.exe)
-                elif self.path == "/Cartucho.exe.sha256":
+                elif self.path in ("/Cartucho.exe.sha256", f"/releases/download/{fake.tag}/Cartucho.exe.sha256"):
                     self._send(f"{fake.sha}  Cartucho.exe\n".encode())
                 else:
                     self.send_response(404)
@@ -63,6 +73,7 @@ class FakeGitHub:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.api = f"http://127.0.0.1:{self.port}/api"
+        self.web = f"http://127.0.0.1:{self.port}/releases"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
@@ -214,3 +225,56 @@ def test_window_from_source_only_warns(qtbot, github, tmp_path):
     window.start_update_check(api_url=github.api, allowed_hosts=LOCAL, executable=None)
     qtbot.waitUntil(lambda: "9.0.0" in window.update_line.text(), timeout=10000)
     assert window.pending_update is None
+
+
+def test_api_rate_limit_falls_back_to_releases_page(github, tmp_path):
+    github.status = 403
+    github.rate_limited = True
+    release = updater.check(current="0.3.0", api_url=github.api, allowed_hosts=LOCAL, web_url=github.web)
+    assert release is not None and release.version_text == "9.0.0"
+    assert release.exe_url.endswith("/releases/download/v9.0.0/Cartucho.exe")
+    path = updater.download(release, tmp_path, allowed_hosts=LOCAL)
+    assert path.read_bytes() == NEW_EXE
+    assert "limite" in updater.LOG_FILE.read_text(encoding="utf-8")
+
+
+def test_fallback_same_version_returns_none(github):
+    github.status = 403
+    github.tag = "v0.3.0"
+    assert updater.check(current="0.3.0", api_url=github.api, allowed_hosts=LOCAL, web_url=github.web) is None
+
+
+def test_both_ways_failing_explains_both(github):
+    github.status = 403
+    github.rate_limited = True
+    github.web_ok = False
+    with pytest.raises(updater.UpdateError, match="limite.*página de releases"):
+        updater.check(api_url=github.api, allowed_hosts=LOCAL, web_url=github.web)
+
+
+def test_window_updates_even_with_api_blocked(qtbot, github, tmp_path, monkeypatch):
+    from cartucho.gui import MainWindow
+
+    github.status = 403
+    github.rate_limited = True
+    exe = tmp_path / "Cartucho.exe"
+    exe.write_bytes(b"velho")
+    launched: list[Path] = []
+    monkeypatch.setattr(updater, "relaunch", lambda target: launched.append(target))
+    window = MainWindow(tmp_path / "config.json")
+    qtbot.addWidget(window)
+    monkeypatch.setattr("cartucho.gui.QApplication.quit", lambda *_: None)
+    window.start_update_check(api_url=github.api, allowed_hosts=LOCAL, executable=exe, web_url=github.web)
+    qtbot.waitUntil(lambda: bool(launched), timeout=10000)
+    assert exe.read_bytes() == NEW_EXE
+
+
+def test_window_failure_links_to_releases(qtbot, tmp_path):
+    from cartucho.gui import MainWindow
+
+    window = MainWindow(tmp_path / "config.json")
+    qtbot.addWidget(window)
+    window.start_update_check(api_url="http://127.0.0.1:1/api", allowed_hosts=LOCAL, executable=None)
+    qtbot.waitUntil(lambda: window.update_line.isVisibleTo(window), timeout=10000)
+    assert updater.RELEASES_PAGE in window.update_line.text()
+    assert window.update_line.openExternalLinks()

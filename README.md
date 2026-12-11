@@ -170,7 +170,8 @@ Toda vez que abre, o Cartucho pergunta ao GitHub qual é o último Release deste
 
 - **No Cartucho.exe**: se tiver versão nova, ele baixa o .exe novo para a mesma pasta, confere o SHA-256 publicado no Release, troca o arquivo e abre de novo já atualizado. Se a fila de instalação estiver rodando, ele espera e troca quando você fechar.
 - **Rodando pelo código**: ele só avisa na barra da esquerda que tem versão nova (aí é `git pull` e `pip install .`).
-- **Sem internet ou com erro**: abre normal e anota o motivo em `~/.cartucho/atualizacao.log`.
+- **Sem internet ou com erro**: abre normal e anota o motivo em `~/.cartucho/atualizacao.log`. A barra da esquerda mostra um link para baixar na página de Releases.
+- **API do GitHub recusou (403)**: a API só aceita 60 consultas anônimas por hora para cada rede. Desde a v0.5.1, quando isso acontece o Cartucho tenta de novo pela página de Releases (`releases/latest` aponta para a versão mais nova), que não tem esse limite.
 
 A consulta é anônima, sem token dentro do app. Por isso **só funciona com o repositório público**: com ele privado, o GitHub responde que não achou nada e o Cartucho só anota isso no log.
 

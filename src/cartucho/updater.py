@@ -1,7 +1,11 @@
 """Atualização automática pelo GitHub Releases do próprio repositório.
 
 Toda vez que o Cartucho abre, ele pergunta para a API do GitHub qual é o
-último release. Se a versão for mais nova:
+último release. Se a API recusar (ela só deixa 60 consultas anônimas por
+hora para cada IP, e todo mundo da mesma rede divide esse limite), o
+Cartucho tenta de novo pela página de releases: o endereço
+github.com/<repo>/releases/latest redireciona para a tag mais nova, e os
+arquivos ficam em releases/download/<tag>/. Se a versão for mais nova:
 
 - no Cartucho.exe (PyInstaller), baixa o .exe novo para a mesma pasta,
   confere o SHA-256 publicado junto no release, troca o arquivo e reabre;
@@ -33,6 +37,8 @@ from . import __version__
 REPO = "brendonpereiradev/cartucho"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+# Reserva sem a API: /latest redireciona para /tag/<versão mais nova>.
+WEB_URL = RELEASES_PAGE
 ASSET_NAME = "Cartucho.exe"
 SUM_NAME = "Cartucho.exe.sha256"
 # Hosts de onde o GitHub serve a API e os arquivos dos releases.
@@ -49,6 +55,7 @@ LOG_FILE = Path.home() / ".cartucho" / "atualizacao.log"
 
 _VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _SHA_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
+_TAG_PATH_RE = re.compile(r"/releases/tag/([^/?#]+)/?$")
 
 
 class UpdateError(Exception):
@@ -108,6 +115,10 @@ def _open(url: str, allowed_hosts: frozenset[str], accept: str, timeout: float):
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise UpdateError("Nenhum release encontrado (repositório privado ou sem releases).") from exc
+        if exc.code in (403, 429) and exc.headers.get("X-RateLimit-Remaining") == "0":
+            raise UpdateError(
+                f"O GitHub respondeu {exc.code}: acabou o limite de consultas anônimas desta rede."
+            ) from exc
         raise UpdateError(f"O GitHub respondeu {exc.code}.") from exc
     except (urllib.error.URLError, OSError) as exc:
         raise UpdateError(f"Sem conexão com o GitHub: {exc}") from exc
@@ -136,14 +147,52 @@ def fetch_latest(
     return Release(version=version, tag=tag, exe_url=assets.get(ASSET_NAME), sum_url=assets.get(SUM_NAME))
 
 
+def fetch_latest_web(
+    web_url: str = WEB_URL,
+    allowed_hosts: frozenset[str] = ALLOWED_HOSTS,
+    timeout: float = TIMEOUT,
+) -> Release:
+    """Descobre o último release sem a API, pelo redirecionamento de /latest."""
+    base = web_url.rstrip("/")
+    with _open(f"{base}/latest", allowed_hosts, "text/html", timeout) as response:
+        final = response.geturl()
+    match = _TAG_PATH_RE.search(urlparse(final).path)
+    if not match:
+        raise UpdateError("A página de releases não apontou para nenhuma versão.")
+    tag = match.group(1)
+    version = parse_version(tag)
+    if version is None:
+        raise UpdateError(f"Tag sem versão válida: {tag!r}")
+    download = f"{base}/download/{tag}"
+    return Release(
+        version=version,
+        tag=tag,
+        exe_url=f"{download}/{ASSET_NAME}",
+        sum_url=f"{download}/{SUM_NAME}",
+    )
+
+
 def check(
     current: str = __version__,
     api_url: str = API_URL,
     allowed_hosts: frozenset[str] = ALLOWED_HOSTS,
     timeout: float = TIMEOUT,
+    web_url: Optional[str] = WEB_URL,
 ) -> Optional[Release]:
-    """Devolve o release se ele for mais novo que a versão atual, ou None."""
-    release = fetch_latest(api_url, allowed_hosts, timeout)
+    """Devolve o release se ele for mais novo que a versão atual, ou None.
+
+    Tenta a API primeiro e, se ela falhar, a página de releases.
+    """
+    try:
+        release = fetch_latest(api_url, allowed_hosts, timeout)
+    except UpdateError as api_error:
+        if not web_url:
+            raise
+        log(f"API do GitHub falhou ({api_error}); tentando pela página de releases.")
+        try:
+            release = fetch_latest_web(web_url, allowed_hosts, timeout)
+        except UpdateError as web_error:
+            raise UpdateError(f"{api_error} Pela página de releases: {web_error}") from web_error
     return release if is_newer(release.version, current) else None
 
 

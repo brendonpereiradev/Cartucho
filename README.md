@@ -1,4 +1,6 @@
-<h1 align="center">Cartucho</h1>
+<p align="center">
+  <img src="docs/brand/cartucho-logo-animated.svg" width="560" alt="Cartucho, FTP e instalação no Switch">
+</p>
 
 <p align="center">
   App com janela para mandar e instalar arquivos no Nintendo Switch pela rede local, com fila de instalação pelo DBI.

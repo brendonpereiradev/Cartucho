@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 128" role="img" aria-labelledby="t">
+  <title id="t">Cartucho, FTP e instalação no Switch</title>
+  <style>
+    /* O cartucho desce e encaixa, a etiqueta ganha as cores dos Joy-Con, a barra de
+       instalação enche e o nome entra. Toca uma vez (~2,6 s). Sem animação, fica a logo pronta. */
+    .card { animation: insert 0.7s cubic-bezier(.2,.9,.3,1.25) both; }
+    .ink { transform-box: fill-box; transform-origin: left center; animation: ink 0.32s ease-out both; }
+    .ink.r { animation-delay: 0.7s; }
+    .ink.b { animation-delay: 0.95s; }
+    .pins { animation: blink 0.18s steps(1) 1.25s 3 both; }
+    .bar { transform-box: fill-box; transform-origin: left center; animation: ink 0.7s ease-in-out 1.25s both; }
+    .name { animation: enter 0.6s ease-out 1.75s both; }
+    .tag { animation: enter 0.6s ease-out 2.05s both; }
+    @keyframes insert { from { transform: translateY(-104px); } }
+    @keyframes ink { from { transform: scaleX(0); } }
+    @keyframes blink { 50% { opacity: 0.25; } }
+    @keyframes enter { from { opacity: 0; transform: translateX(-8px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .card, .ink, .pins, .bar, .name, .tag { animation: none; }
+    }
+  </style>
+  <rect width="600" height="128" fill="#0f1115"/>
+  <defs>
+    <linearGradient id="ct-tile" x1="0" y1="0" x2="0" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e222a"/>
+      <stop offset="1" stop-color="#0f1115"/>
+    </linearGradient>
+    <linearGradient id="ct-edge" x1="0" y1="0" x2="128" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#19c3e6"/>
+      <stop offset="1" stop-color="#ff3b47"/>
+    </linearGradient>
+    <clipPath id="ct-clip"><rect width="128" height="128" rx="28"/></clipPath>
+  </defs>
+  <!-- Emblema: ladrilho com borda azul e vermelha, como os dois Joy-Con -->
+  <rect width="128" height="128" rx="28" fill="url(#ct-tile)"/>
+  <g clip-path="url(#ct-clip)">
+    <g class="card">
+      <!-- Cartucho de jogo, com o canto cortado -->
+      <path d="M40 18 H78 L90 30 V94 A6 6 0 0 1 84 100 H44 A6 6 0 0 1 38 94 V24 A6 6 0 0 1 44 18 Z" fill="#e8eaed"/>
+      <rect x="45" y="30" width="38" height="40" rx="4" fill="#272c35"/>
+      <rect class="ink r" x="49" y="36" width="15" height="28" rx="3" fill="#ff3b47"/>
+      <rect class="ink b" x="64" y="36" width="15" height="28" rx="3" fill="#19c3e6"/>
+      <g class="pins" fill="#8b929e">
+        <rect x="47" y="84" width="4" height="9" rx="1.5"/>
+        <rect x="55" y="84" width="4" height="9" rx="1.5"/>
+        <rect x="63" y="84" width="4" height="9" rx="1.5"/>
+        <rect x="71" y="84" width="4" height="9" rx="1.5"/>
+        <rect x="79" y="84" width="4" height="9" rx="1.5"/>
+      </g>
+    </g>
+    <!-- Barra de instalação -->
+    <rect x="30" y="110" width="68" height="6" rx="3" fill="#272c35"/>
+    <rect class="bar" x="30" y="110" width="68" height="6" rx="3" fill="url(#ct-edge)"/>
+  </g>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="url(#ct-edge)" stroke-opacity="0.55" stroke-width="3"/>
+  <!-- Nome -->
+  <text class="name" x="154" y="74" font-family="Bahnschrift, 'Barlow Condensed', 'Segoe UI', sans-serif" font-size="54" font-weight="600" letter-spacing="12" fill="#e8eaed">CARTUCHO</text>
+  <text class="tag" x="157" y="103" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="15" letter-spacing="4.2" fill="#19c3e6">FTP E INSTALAÇÃO NO SWITCH</text>
+</svg>

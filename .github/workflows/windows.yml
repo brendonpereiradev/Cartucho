@@ -1,11 +1,17 @@
 name: app-windows
 
 # Gera o Cartucho.exe (um arquivo só, abre com dois cliques).
-# - "Run workflow" na aba Actions: só gera o .exe como artefato.
-# - Tag v* (ex: v0.3.0): gera o .exe e publica um Release com o .exe e o
-#   SHA-256. É desse Release que o Cartucho baixa a atualização sozinho.
+# - "Run workflow" na aba Actions: gera o .exe como artefato. Marcando
+#   "publicar", também cria a tag v<versão do código> e publica o Release.
+# - Tag v* (ex: v0.3.0): gera o .exe e publica o Release.
+# O Release leva o .exe e o SHA-256. É dele que o Cartucho se atualiza sozinho.
 on:
   workflow_dispatch:
+    inputs:
+      publicar:
+        description: "Publicar como Release (cria a tag v<versão>)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -44,10 +50,15 @@ jobs:
             dist/Cartucho.exe
             dist/Cartucho.exe.sha256
       - name: Publicar o Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publicar
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/Cartucho.exe dist/Cartucho.exe.sha256 \
-            --title "Cartucho $GITHUB_REF_NAME" --generate-notes
+          tag="v$(python -c "import cartucho; print(cartucho.__version__)")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "O Release $tag já existe. Mude a versão no código antes de publicar de novo."
+            exit 1
+          fi
+          gh release create "$tag" dist/Cartucho.exe dist/Cartucho.exe.sha256 \
+            --target "$GITHUB_SHA" --title "Cartucho $tag" --generate-notes

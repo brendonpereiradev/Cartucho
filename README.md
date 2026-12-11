@@ -45,7 +45,7 @@ Toda vez que abre, o Cartucho pergunta ao GitHub qual é o último Release deste
 
 A consulta é anônima, sem token dentro do app. Por isso **só funciona com o repositório público**: com ele privado, o GitHub responde que não achou nada e o Cartucho só anota isso no log.
 
-Para lançar uma versão nova: mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml`, faça o commit e crie a tag com o mesmo número (por exemplo `git tag v0.4.0` e `git push origin v0.4.0`). O GitHub Actions gera o .exe, calcula o SHA-256 e publica o Release.
+Para lançar uma versão nova: mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml` e faça o commit. Depois, na aba **Actions**, abra **app-windows**, clique em **Run workflow** e marque **publicar**. O GitHub Actions gera o .exe, calcula o SHA-256, cria a tag `v<versão>` e publica o Release. Criar a tag na mão (`git tag v0.4.0` e `git push origin v0.4.0`) faz a mesma coisa.
 
 ## No Switch
 

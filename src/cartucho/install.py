@@ -18,9 +18,12 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
 from .client import CartuchoError, ProgressCallback, SwitchFTP
+
+if TYPE_CHECKING:
+    from .history import History
 
 DBI_INSTALL_PORT = 6000
 INSTALLABLE_EXTENSIONS = {".nsp", ".nsz", ".xci", ".xcz"}
@@ -28,6 +31,7 @@ INSTALLABLE_EXTENSIONS = {".nsp", ".nsz", ".xci", ".xcz"}
 # então o tempo limite precisa ser bem maior que no envio comum.
 INSTALL_TIMEOUT = 900
 DEFAULT_STATE_FILE = Path.home() / ".cartucho" / "instalados.json"
+DEFAULT_QUEUE_FILE = Path.home() / ".cartucho" / "fila.json"
 
 
 def find_installables(paths: Iterable[str | os.PathLike]) -> list[Path]:
@@ -166,6 +170,50 @@ class InstallState:
             tmp.replace(self.path)
 
 
+class SavedQueue:
+    """Guarda a fila que ainda falta, para continuar depois de fechar o app.
+
+    Se o PC desligar ou o Cartucho fechar no meio da madrugada, a próxima
+    abertura oferece continuar de onde parou. Arquivos que sumiram do disco
+    ficam de fora.
+    """
+
+    def __init__(self, path: Optional[Path] = DEFAULT_QUEUE_FILE):
+        self.path = path
+
+    def save(self, files: list[Path]) -> None:
+        if not self.path:
+            return
+        if not files:
+            self.clear()
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            data = {"salvo_em": time.strftime("%Y-%m-%d %H:%M:%S"), "arquivos": [str(f) for f in files]}
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            pass
+
+    def load(self) -> list[Path]:
+        if not self.path or not self.path.exists():
+            return []
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            files = [Path(f) for f in data.get("arquivos", [])]
+        except (OSError, ValueError, AttributeError, TypeError):
+            return []
+        return [f for f in files if f.is_file()]
+
+    def clear(self) -> None:
+        if self.path:
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
+
 @dataclass
 class InstallReport:
     installed: list[Path] = field(default_factory=list)
@@ -299,12 +347,22 @@ def install_queue(
     should_stop: Callable[[], bool] = lambda: False,
     log: Callable[[str], None] = print,
     sleep: Callable[[float], None] = time.sleep,
+    history: Optional["History"] = None,
+    reconnect_wait: float = 0,
 ) -> InstallReport:
     """Envia cada arquivo para a porta de instalação do DBI.
 
     Abre uma conexão nova por arquivo: se o Switch cair no meio de um jogo,
     os seguintes não são afetados e o jogo que falhou é tentado de novo.
     ``should_stop`` é consultado entre um arquivo e outro, para o botão Parar.
+
+    Com ``reconnect_wait`` (segundos), quando um envio cai o Cartucho espera
+    o DBI voltar a responder antes da próxima tentativa, em vez de gastar as
+    tentativas em poucos segundos. O DBI instala enquanto recebe e não
+    retoma um arquivo do meio, então a nova tentativa manda o arquivo
+    inteiro de novo.
+
+    Cada arquivo enviado ou que falhou vai para ``history``.
     """
     state = state or InstallState(None)
     report = InstallReport()
@@ -329,6 +387,9 @@ def install_queue(
             continue
 
         last_error = ""
+        started = time.monotonic()
+        size = file.stat().st_size
+        attempt = 0
         for attempt in range(1, retries + 1):
             status(index, file, SENDING if attempt == 1 else RETRYING)
             progress = progress_factory(index, total, file) if progress_factory else None
@@ -340,18 +401,41 @@ def install_queue(
             except CartuchoError as exc:
                 last_error = str(exc)
                 if attempt < retries:
-                    log(
-                        f"[{index}/{total}] {file.name}: falhou na tentativa {attempt} "
-                        f"de {retries}. Tentando de novo em {retry_delay:.0f}s."
-                    )
-                    sleep(retry_delay)
+                    if reconnect_wait > 0:
+                        log(
+                            f"[{index}/{total}] {file.name}: a conexão caiu na tentativa {attempt} "
+                            f"de {retries}. Esperando o DBI voltar."
+                        )
+                        sleep(retry_delay)
+                        try:
+                            if not wait_for_switch(host, port, max_wait=reconnect_wait, sleep=sleep,
+                                                   should_stop=should_stop):
+                                break
+                        except CartuchoError as wait_error:
+                            last_error = str(wait_error)
+                            break
+                    else:
+                        log(
+                            f"[{index}/{total}] {file.name}: falhou na tentativa {attempt} "
+                            f"de {retries}. Tentando de novo em {retry_delay:.0f}s."
+                        )
+                        sleep(retry_delay)
                 continue
+            if history:
+                history.record(file, size, time.monotonic() - started, True, attempt, host, port)
             state.mark_done(file)
             report.installed.append(file)
             status(index, file, SENT)
             log(f"[{index}/{total}] {file.name}: enviado para instalação.")
             break
         else:
+            attempt = retries
+        if not state.is_done(file) and should_stop():
+            status(index, file, STOPPED)
+            continue  # o começo do laço marca o resto como parado
+        if not state.is_done(file):
+            if history:
+                history.record(file, size, time.monotonic() - started, False, attempt, host, port, last_error)
             report.failed.append((file, last_error))
             status(index, file, FAILED)
             log(f"[{index}/{total}] {file.name}: desisti depois de {retries} tentativas. {last_error}")

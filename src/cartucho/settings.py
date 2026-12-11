@@ -11,7 +11,11 @@ from .install import DBI_INSTALL_PORT
 from .serve import DEFAULT_HTTP_PORT
 
 CONFIG_DIR = Path.home() / ".cartucho"
+# Versão do arquivo de configuração. Na 2 o "pular o que já foi instalado"
+# passou a vir ligado para todo mundo, mesmo quem tinha desligado antes.
+CONFIG_VERSION = 2
 DEFAULTS: dict[str, Any] = {
+    "config_version": CONFIG_VERSION,
     "host": "",
     "send_port": DEFAULT_PORT,
     "send_dest": "/",
@@ -36,6 +40,9 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
             value = saved.get(key, default)
             if isinstance(value, type(default)):
                 data[key] = value
+        if saved.get("config_version", 1) < 2:
+            data["skip_installed"] = True
+        data["config_version"] = CONFIG_VERSION
     return data
 
 

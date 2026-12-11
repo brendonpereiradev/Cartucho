@@ -16,7 +16,7 @@ O **Cartucho** manda arquivos do computador para o Nintendo Switch pela rede de 
 
 O Cartucho só transfere arquivos que você já tem no seu computador (seus dumps, saves, homebrew, mods). Ele não baixa, não indica e não distribui jogos.
 
-O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro e as fontes IBM Plex em `fonts/`), `icons.py` (ícones em SVG), `client.py` (conexão FTP, listar, criar pasta, enviar), `install.py` (fila de instalação e ordem base, atualização e DLC), `serve.py` (servidor HTTP para o Home server do DBI), `settings.py` (guarda IP, portas e pastas) e `updater.py` (atualização automática pelo GitHub Releases). A pasta `packaging/` tem a entrada usada para gerar o .exe e `tests/` tem os testes com pytest.
+O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro e as fontes IBM Plex em `fonts/`), `icons.py` (ícones em SVG), `client.py` (conexão FTP, listar, criar pasta, enviar), `install.py` (fila de instalação e ordem base, atualização e DLC), `serve.py` (servidor HTTP para o Home server do DBI), `settings.py` (guarda IP, portas e pastas), `history.py` (histórico de envios), `discover.py` (acha o Switch na rede) e `updater.py` (atualização automática pelo GitHub Releases). A pasta `packaging/` tem a entrada usada para gerar o .exe e `tests/` tem os testes com pytest.
 
 ---
 
@@ -27,8 +27,9 @@ O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro 
 | Instalar jogos | Arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Tentar de novo as falhas". |
 | Arquivos no SD | Navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000). |
 | Home server | Liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`. |
-| Seu Switch | Na barra da esquerda, o IP fica salvo e o botão Testar diz se o FTP e o DBI estão respondendo. |
-| Fila resistente | Cada arquivo vai numa conexão própria, com novas tentativas se cair, e o que já foi instalado fica anotado para não repetir. |
+| Seu Switch | Na barra da esquerda, o IP fica salvo. **Procurar** acha o Switch na rede sozinho e **Testar** diz se o FTP e o DBI estão respondendo. Se o IP mudar (depois de reiniciar o Switch, por exemplo), a fila procura o DBI na rede e troca o IP sozinha. |
+| Histórico | Cada arquivo mandado para o DBI fica anotado: quando, tamanho, tempo, velocidade, tentativas e se terminou bem. |
+| Fila resistente | Cada arquivo vai numa conexão própria. Se a conexão cair, o Cartucho espera o DBI voltar antes de tentar de novo. O que já foi instalado fica anotado para não repetir, e se o app fechar no meio, ele oferece continuar a fila na próxima vez. |
 | Atualização automática | O Cartucho.exe se atualiza sozinho pelo último Release do GitHub, conferindo o SHA-256. |
 
 ---
@@ -107,8 +108,12 @@ Com a opção "Esperar o DBI ligar" (padrão 30 min), dá para clicar em Instala
 
 Durante a fila:
 
-- Cada arquivo vai numa conexão própria. Se cair, ele espera e tenta de novo (padrão 3 tentativas).
-- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. Com "Pular o que já foi instalado" marcado, se o PC desligar no meio, é só montar a fila de novo que ele pula o que terminou.
+- Cada arquivo vai numa conexão própria. Se cair, ele espera o DBI voltar a responder (até o tempo de "Esperar o DBI") e tenta de novo (padrão 3 tentativas).
+- O DBI instala enquanto recebe e a documentação dele não fala em continuar um arquivo do meio, então a nova tentativa manda aquele arquivo inteiro de novo. Os que já terminaram não são reenviados.
+- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. "Pular o que já foi instalado" vem ligado.
+- A fila que falta fica em `~/.cartucho/fila.json`. Se o Cartucho fechar ou o PC desligar no meio, na próxima vez aparece **Continuar a fila**.
+- Se o IP do Switch mudou, o Cartucho procura o DBI nos outros endereços da rede de casa e segue com o IP novo.
+- Cada envio vai para a tela **Histórico** e para `~/.cartucho/historico.jsonl` (uma linha por arquivo).
 - O botão **Parar** termina o arquivo atual e para a fila.
 - No fim aparece um aviso verde (tudo certo) ou vermelho (com erro), e a janela pisca na barra de tarefas.
 
@@ -145,7 +150,10 @@ O botão Testar tenta as portas 5000 (arquivos) e 6000 (instalação do DBI) e d
 | DBI pronto | Tudo certo, pode instalar. |
 | FTP ok, DBI off | Só a porta 5000 respondeu. Para instalar, abra o DBI em **Run FTP server** (o ftpd sozinho não instala). |
 | DBI fechado | O Switch respondeu, mas o FTP está desligado. Abra o DBI em **Run FTP server** e deixe nessa tela. |
-| Sem resposta | Nada respondeu nesse IP. Confira se o PC e o Switch estão no mesmo Wi-Fi (rede de visitante costuma isolar os aparelhos), se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão. |
+| Sem resposta | Nada respondeu nesse IP. Use **Procurar** para achar o Switch, ou confira se o PC e o Switch estão no mesmo Wi-Fi (rede de visitante costuma isolar os aparelhos), se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão. |
+| Não achei | O Procurar não achou nenhum DBI na rede. Abra o DBI em **Run FTP server** e confira o Wi-Fi. |
+
+O Procurar testa os endereços da mesma rede do PC (ex: `192.168.0.1` a `192.168.0.254`) nas portas 6000 e 5000 e confirma que é FTP. Só olha redes de casa (`10.x`, `172.16.x` a `172.31.x`, `192.168.x`).
 | IP inválido | Use só os números do IP, ex: `192.168.0.50`. Se colar o endereço do DBI (`ftp://192.168.0.50:5000`), o Cartucho tira o resto sozinho. |
 
 ### Home server (alternativa)
@@ -176,8 +184,7 @@ Se precisar, o botão **Run workflow** do **app-windows**, com **publicar** marc
 
 ## Próximos passos
 
-- Retomar um envio interrompido do ponto onde parou (comando REST do FTP).
-- Achar o Switch na rede sozinho, sem digitar o IP.
+- Continuar um arquivo do ponto onde a conexão caiu, se um dia o DBI aceitar isso na porta de instalação.
 
 ---
 

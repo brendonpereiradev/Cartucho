@@ -16,6 +16,7 @@ def window(qtbot, tmp_path):
     create_app([])
     win = MainWindow(config_path=tmp_path / "config.json")
     win.install_page.state_path = tmp_path / "instalados.json"
+    win.discover = lambda *args, **kwargs: []  # não varrer a rede de verdade nos testes
     qtbot.addWidget(win)
     win.show()
     return win
@@ -195,3 +196,61 @@ def test_testar_dbi_fechado(window, qtbot):
     qtbot.waitUntil(lambda: window.btn_test.isEnabled(), timeout=10000)
     assert window.pill.text() == "DBI fechado"
     assert "Run FTP server" in window.conn_hint.text()
+
+
+def test_procurar_acha_o_switch(window, qtbot, fake_switch):
+    window.install_page.port.setValue(fake_switch.port)
+    window.discover = lambda ports, **kwargs: [(fake_switch.host, fake_switch.port)]
+    window.btn_find.click()
+    qtbot.waitUntil(lambda: window.btn_test.isEnabled() and window.pill.text() not in ("Procurando...", "Testando..."),
+                    timeout=10000)
+    assert window.host_edit.text() == fake_switch.host
+    assert window.pill.text() == "DBI pronto"
+
+
+def test_procurar_sem_switch(window, qtbot):
+    window.btn_find.click()
+    qtbot.waitUntil(lambda: window.btn_find.isEnabled(), timeout=10000)
+    assert window.pill.text() == "Não achei"
+    assert "Run FTP server" in window.conn_hint.text()
+
+
+def test_ip_mudou_acha_sozinho(window, qtbot, tmp_path, fake_switch):
+    page = window.install_page
+    jogo = tmp_path / "Jogo [0100AAAA00000000].nsp"
+    jogo.write_bytes(b"x")
+    page.add_paths([str(jogo)])
+    window.host_edit.setText("192.0.2.1")  # endereço de exemplo, ninguém responde
+    page.port.setValue(fake_switch.port)
+    page.wait.setValue(0)
+    window.discover = lambda ports, **kwargs: [(fake_switch.host, fake_switch.port)]
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=20000)
+    assert window.host_edit.text() == fake_switch.host
+    assert child_rows(page.tree)[0][1][0][1] == SENT
+    window.go_to(3)
+    assert window.history_page.table.topLevelItemCount() == 1
+    assert window.history_page.table.topLevelItem(0).text(4) == "enviado"
+
+
+def test_fila_que_parou_aparece_ao_abrir(window, qtbot, tmp_path):
+    page = window.install_page
+    jogo = tmp_path / "Jogo [0100AAAA00000000].nsp"
+    jogo.write_bytes(b"x")
+    page.add_paths([str(jogo)])
+    window.host_edit.setText("127.0.0.1")
+    page.port.setValue(1)
+    page.wait.setValue(0)
+    page.retries.setValue(1)
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=15000)
+    assert page.saved_queue.load() == [jogo]
+
+    again = MainWindow(config_path=tmp_path / "config.json")
+    qtbot.addWidget(again)
+    again.show()
+    assert not again.install_page.resume_bar.isHidden()
+    assert "1 arquivo" in again.install_page.resume_text.text()
+    again.install_page.btn_discard.click()
+    assert again.install_page.resume_bar.isHidden()
+    assert again.install_page.saved_queue.load() == []

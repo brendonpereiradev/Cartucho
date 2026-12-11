@@ -16,8 +16,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication, QPainter, QPalette
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -45,6 +45,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, settings, updater
+from .discover import find_switches, port_open
+from .history import DEFAULT_HISTORY_FILE, History, human_duration
 from .client import (
     PROBE_BAD_HOST,
     PROBE_CLOSED,
@@ -61,6 +63,7 @@ from .client import (
 )
 from .icons import brand_icon, brand_pixmap, icon
 from .install import (
+    DEFAULT_QUEUE_FILE,
     DEFAULT_STATE_FILE,
     FAILED,
     PENDING,
@@ -70,6 +73,7 @@ from .install import (
     SKIPPED,
     STOPPED,
     InstallState,
+    SavedQueue,
     find_installables,
     group_queue,
     install_queue,
@@ -417,6 +421,8 @@ class Bridge(QObject):
     connection = Signal(object)
     update_status = Signal(str, str)  # texto, tipo (ok, info, bad)
     update_ready = Signal(str, str)  # arquivo baixado, versão
+    host_found = Signal(str)  # IP novo do Switch achado na rede
+    discovered = Signal(object)  # lista de (host, porta)
 
 
 class DropFrame(QFrame):
@@ -461,6 +467,10 @@ class InstallPage(QWidget):
         self.running = False
         self.stop_flag = threading.Event()
         self.state_path = DEFAULT_STATE_FILE
+        data_dir = window.data_dir
+        self.history = History(data_dir / DEFAULT_HISTORY_FILE.name if data_dir else DEFAULT_HISTORY_FILE)
+        self.saved_queue = SavedQueue(data_dir / DEFAULT_QUEUE_FILE.name if data_dir else DEFAULT_QUEUE_FILE)
+        self.queue: list[Path] = []  # o que foi mandado na última vez que apertou Instalar
 
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 30, 36, 26)
@@ -497,6 +507,31 @@ class InstallPage(QWidget):
         actions.addStretch()
         root.addLayout(actions)
         root.addSpacing(14)
+
+        # Fila que sobrou da última vez (o app fechou ou o PC desligou no meio)
+        self.resume_bar = QWidget()
+        self.resume_bar.setObjectName("banner")
+        self.resume_bar.setAttribute(Qt.WA_StyledBackground, True)
+        set_prop(self.resume_bar, "kind", "bad")
+        resume_layout = QHBoxLayout(self.resume_bar)
+        resume_layout.setContentsMargins(14, 8, 10, 8)
+        self.resume_text = label("", "banner")
+        self.resume_text.setStyleSheet("background: transparent; border: none; padding: 0;")
+        resume_layout.addWidget(self.resume_text, stretch=1)
+        self.btn_discard = button("Descartar", kind="link")
+        self.btn_discard.setStyleSheet(f"color: {MUTED};")
+        self.btn_discard.clicked.connect(self.discard_saved_queue)
+        self.btn_resume = button("Continuar a fila")
+        self.btn_resume.clicked.connect(self.resume_saved_queue)
+        resume_layout.addWidget(self.btn_discard)
+        resume_layout.addSpacing(12)
+        resume_layout.addWidget(self.btn_resume)
+        self.resume_bar.hide()
+        root.addWidget(self.resume_bar)
+        self.resume_gap = QWidget()
+        self.resume_gap.setFixedHeight(12)
+        self.resume_gap.hide()
+        root.addWidget(self.resume_gap)
 
         # Fila (área de soltar arquivos)
         self.drop = DropFrame()
@@ -624,6 +659,37 @@ class InstallPage(QWidget):
         self.bridge.install_progress.connect(self.on_progress)
         self.bridge.install_log.connect(self.on_log)
         self.bridge.install_done.connect(self.on_done)
+        self.check_saved_queue()
+
+    # --- Fila salva -----------------------------------------------------
+    def check_saved_queue(self) -> None:
+        pending = [f for f in self.saved_queue.load() if not self.state().is_done(f)]
+        if not pending:
+            self.saved_queue.clear()
+            self.resume_bar.hide()
+            self.resume_gap.hide()
+            return
+        size = human_size(sum(f.stat().st_size for f in pending))
+        count = len(pending)
+        self.resume_text.setText(
+            f"Ficaram {count} arquivo{'s' if count > 1 else ''} ({size}) da última fila, que parou antes de terminar."
+        )
+        self.resume_bar.show()
+        self.resume_gap.show()
+
+    def resume_saved_queue(self) -> None:
+        pending = self.saved_queue.load()
+        self.resume_bar.hide()
+        self.resume_gap.hide()
+        if pending:
+            self.add_paths([str(f) for f in pending])
+            if self.main.host():
+                self.start()
+
+    def discard_saved_queue(self) -> None:
+        self.saved_queue.clear()
+        self.resume_bar.hide()
+        self.resume_gap.hide()
 
     # --- Fila ------------------------------------------------------------
     def pick_files(self) -> None:
@@ -767,9 +833,18 @@ class InstallPage(QWidget):
         port, wait, retries = self.port.value(), self.wait.value(), self.retries.value()
         positions = {Path(row.data(0, Qt.UserRole)): pos for pos, row in self.rows.items()}
         self.hide_banner()
+        self.resume_bar.hide()
+        self.resume_gap.hide()
+        self.queue = [f for f in files if not state.is_done(f)]
+        self.saved_queue.save(self.queue)
+        discover = self.main.discover
 
         def work():
+            nonlocal host
             try:
+                host = self.find_host(host, port, wait, discover)
+                if host is None:
+                    return
                 if wait > 0:
                     self.bridge.install_log.emit(f"Esperando o DBI em {host}:{port}...")
                     if not wait_for_switch(host, port, max_wait=wait * 60, should_stop=self.stop_flag.is_set):
@@ -798,6 +873,8 @@ class InstallPage(QWidget):
                     on_status=lambda _i, file, text: self.bridge.install_status.emit(positions[file], text),
                     should_stop=self.stop_flag.is_set,
                     log=self.bridge.install_log.emit,
+                    history=self.history,
+                    reconnect_wait=wait * 60,
                 )
                 self.bridge.install_done.emit(report)
             except CartuchoError as exc:
@@ -806,6 +883,37 @@ class InstallPage(QWidget):
                 self.bridge.install_done.emit(f"Erro inesperado: {exc}")
 
         threading.Thread(target=work, daemon=True, name="cartucho-install").start()
+
+    def find_host(self, host: str, port: int, wait: int, discover) -> Optional[str]:
+        """Confere se o DBI responde no IP salvo; se não, procura o Switch na rede.
+
+        Roda na thread da fila. Devolve o IP para usar, ou None se parou.
+        Com ``wait`` em minutos, continua procurando até o DBI aparecer.
+        """
+        if host.startswith("127.") or host == "localhost" or port_open(host, port, timeout=2):
+            return host
+        deadline = time.monotonic() + wait * 60
+        while True:
+            self.bridge.install_log.emit(f"O DBI não respondeu em {host}. Procurando o Switch na rede...")
+            found = discover((port,), should_stop=self.stop_flag.is_set)
+            if found:
+                new_host = found[0][0]
+                if new_host != host:
+                    self.bridge.host_found.emit(new_host)
+                    self.bridge.install_log.emit(f"Achei o DBI em {new_host}.")
+                return new_host
+            if self.stop_flag.is_set():
+                self.bridge.install_done.emit("Parado antes de começar.")
+                return None
+            if time.monotonic() >= deadline:
+                return host  # deixa a fila tentar e mostrar o erro de sempre
+            self.bridge.install_log.emit(f"Esperando o DBI em {host}:{port}...")
+            for _ in range(20):
+                if self.stop_flag.is_set():
+                    break
+                time.sleep(1)
+            if port_open(host, port, timeout=2):
+                return host
 
     def stop(self) -> None:
         self.stop_flag.set()
@@ -872,6 +980,13 @@ class InstallPage(QWidget):
     def on_done(self, result) -> None:
         self.running = False
         self.set_running_ui(False)
+        state = self.state()
+        left = [f for f in self.queue if not state.is_done(f)]
+        if isinstance(result, str) or result.stopped or result.failed:
+            self.saved_queue.save(left)
+        else:
+            self.saved_queue.clear()
+        self.main.history_page.reload()
         self.btn_retry.setVisible(bool(self.failed_files()))
         self.btn_install.setEnabled(False)
         if isinstance(result, str):
@@ -1295,6 +1410,108 @@ class ServerPage(QWidget):
 
 
 # ----------------------------------------------------------------------
+# Tela: Histórico
+# ----------------------------------------------------------------------
+class HistoryPage(QWidget):
+    def __init__(self, window: "MainWindow"):
+        super().__init__()
+        self.main = window
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(36, 30, 36, 26)
+        root.setSpacing(0)
+        head = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(4)
+        titles.addWidget(label("Histórico", "pageTitle"))
+        titles.addWidget(label("Tudo o que foi mandado para o DBI instalar, do mais novo para o mais antigo.", "pageSub"))
+        head.addLayout(titles)
+        head.addStretch()
+        self.summary = label("", "mono")
+        head.addWidget(self.summary, alignment=Qt.AlignBottom)
+        root.addLayout(head)
+        root.addSpacing(20)
+
+        self.table = QTreeWidget()
+        self.table.setColumnCount(5)
+        self.table.setHeaderLabels(["QUANDO", "ARQUIVO", "TAMANHO", "TEMPO", "RESULTADO"])
+        self.table.setRootIsDecorated(False)
+        self.table.setIndentation(0)
+        self.table.setUniformRowHeights(True)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setFocusPolicy(Qt.NoFocus)
+        header = self.table.header()
+        header.setFont(font(10.5, 500, mono=True, spacing=1.2))
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        for col, width in ((0, 140), (2, 92), (3, 200), (4, 100)):
+            header.setSectionResizeMode(col, QHeaderView.Fixed)
+            header.resizeSection(col, width)
+        self.empty = label("Nada enviado ainda. Cada jogo que for para o DBI aparece aqui.", "hint")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.empty)
+        self.stack.addWidget(self.table)
+        root.addWidget(self.stack, stretch=1)
+
+        root.addSpacing(14)
+        root.addWidget(rule())
+        root.addSpacing(14)
+        bottom = QHBoxLayout()
+        path = self.main.install_page.history.path
+        self.path_label = label(str(path) if path else "", "mono")
+        bottom.addWidget(self.path_label, stretch=1)
+        self.btn_open = button("Abrir a pasta", "folder")
+        self.btn_open.clicked.connect(self.open_folder)
+        bottom.addWidget(self.btn_open)
+        root.addLayout(bottom)
+
+    def reload(self) -> None:
+        entries = self.main.install_page.history.load()
+        self.table.clear()
+        mono_font = font(12, 400, mono=True)
+        name_font = font(13)
+        status_font = font(12, 500, mono=True)
+        ok_count = 0
+        for entry in entries:
+            ok_count += entry.ok
+            speed = entry.speed
+            took = human_duration(entry.segundos)
+            if speed:
+                took += f"  {human_size(speed)}/s"
+            row = QTreeWidgetItem([entry.quando[:16], entry.arquivo, human_size(entry.tamanho), took, entry.resultado])
+            row.setToolTip(1, entry.caminho)
+            tip = f"Tentativas: {entry.tentativas}\nSwitch: {entry.host}:{entry.porta}"
+            if entry.erro:
+                tip += f"\nErro: {entry.erro}"
+            row.setToolTip(4, tip)
+            row.setFont(1, name_font)
+            row.setForeground(1, brush(TEXT_SOFT))
+            for col in (0, 2, 3):
+                row.setFont(col, mono_font)
+                row.setForeground(col, brush(MUTED))
+            row.setFont(4, status_font)
+            row.setForeground(4, brush(OK if entry.ok else ACCENT))
+            self.table.addTopLevelItem(row)
+        self.stack.setCurrentWidget(self.table if entries else self.empty)
+        failed = len(entries) - ok_count
+        if entries:
+            text = f"{len(entries)} envio{'s' if len(entries) != 1 else ''}  ·  {ok_count} ok"
+            if failed:
+                text += f"  ·  {failed} falhou" if failed == 1 else f"  ·  {failed} falharam"
+            self.summary.setText(text)
+        else:
+            self.summary.setText("")
+
+    def open_folder(self) -> None:
+        path = self.main.install_page.history.path
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+
+# ----------------------------------------------------------------------
 # Janela principal
 # ----------------------------------------------------------------------
 class MainWindow(QMainWindow):
@@ -1302,6 +1519,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config_path = config_path
         self.config = settings.load(config_path)
+        self.data_dir: Optional[Path] = config_path.parent if config_path else None
+        self.discover = find_switches
         self.bridge = Bridge()
         self.history: list[str] = []
         self.setWindowTitle("Cartucho")
@@ -1347,6 +1566,7 @@ class MainWindow(QMainWindow):
         self.install_page = InstallPage(self)
         self.files_page = FilesPage(self)
         self.server_page = ServerPage(self)
+        self.history_page = HistoryPage(self)
         self.nav = QButtonGroup(self)
         self.nav_buttons: list[QPushButton] = []
         for index, (text, page) in enumerate(
@@ -1354,6 +1574,7 @@ class MainWindow(QMainWindow):
                 ("Instalar jogos", self.install_page),
                 ("Arquivos no SD", self.files_page),
                 ("Home server", self.server_page),
+                ("Histórico", self.history_page),
             )
         ):
             self.pages.addWidget(page)
@@ -1371,22 +1592,28 @@ class MainWindow(QMainWindow):
         conn_layout = QVBoxLayout(conn)
         conn_layout.setContentsMargins(20, 18, 20, 0)
         conn_layout.setSpacing(8)
-        conn_layout.addWidget(eyebrow("Seu Switch"))
+        conn_head = QHBoxLayout()
+        conn_head.setSpacing(14)
+        conn_head.addWidget(eyebrow("Seu Switch"))
+        conn_head.addStretch()
+        self.btn_find = button("Procurar", kind="link")
+        self.btn_find.setToolTip("Procura o Switch na rede (o DBI precisa estar em Run FTP server)")
+        self.btn_find.clicked.connect(self.find_switch)
+        self.btn_test = button("Testar", kind="link")
+        self.btn_test.setToolTip("Testa as portas de arquivos e de instalação do DBI")
+        self.btn_test.clicked.connect(self.test_connection)
+        for b in (self.btn_find, self.btn_test):
+            b.setFont(font(12, 600))
+            conn_head.addWidget(b)
+        conn_layout.addLayout(conn_head)
         self.host_edit = QLineEdit(self.config["host"])
         self.host_edit.setPlaceholderText("192.168.0.50")
         self.host_edit.setFont(font(15, 500, mono=True))
         self.host_edit.editingFinished.connect(self.save_config)
         conn_layout.addWidget(self.host_edit)
         conn_layout.addSpacing(4)
-        test_row = QHBoxLayout()
         self.pill = label("Não testado", "pillOff")
-        test_row.addWidget(self.pill)
-        test_row.addStretch()
-        self.btn_test = button("Testar", kind="link")
-        self.btn_test.setToolTip("Testa as portas de arquivos e de instalação do DBI")
-        self.btn_test.clicked.connect(self.test_connection)
-        test_row.addWidget(self.btn_test)
-        conn_layout.addLayout(test_row)
+        conn_layout.addWidget(self.pill)
         self.conn_hint = label("", "hint")
         self.conn_hint.setWordWrap(True)
         self.conn_hint.hide()
@@ -1399,6 +1626,8 @@ class MainWindow(QMainWindow):
         self.bridge.connection.connect(self.on_connection)
         self.bridge.update_status.connect(self.on_update_status)
         self.bridge.update_ready.connect(self.on_update_ready)
+        self.bridge.host_found.connect(self.on_host_found)
+        self.bridge.discovered.connect(self.on_discovered)
         self.pending_update: Optional[Path] = None
         self.update_thread: Optional[threading.Thread] = None
         self.go_to(0)
@@ -1407,6 +1636,55 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for i, nav in enumerate(self.nav_buttons):
             nav.setChecked(i == index)
+        if self.pages.currentWidget() is self.history_page:
+            self.history_page.reload()
+
+    # --- Achar o Switch na rede -----------------------------------------
+    def find_switch(self) -> None:
+        set_pill(self.pill, "Procurando...", "pillOff")
+        self.conn_hint.hide()
+        self.btn_find.setEnabled(False)
+        self.btn_test.setEnabled(False)
+        ports = (self.install_page.port.value(), self.files_page.port.value())
+        discover = self.discover
+
+        def work():
+            try:
+                found = discover(ports)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Procurar: {exc!r}")
+                found = []
+            self.bridge.discovered.emit(found)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_discovered(self, found: list) -> None:
+        self.btn_find.setEnabled(True)
+        self.btn_test.setEnabled(True)
+        if not found:
+            set_pill(self.pill, "Não achei", "pillBad")
+            self.conn_hint.setText(
+                "Nenhum Switch com o DBI aberto nessa rede. Abra o DBI, escolha Run FTP server "
+                "e confira se o PC e o Switch estão no mesmo Wi-Fi."
+            )
+            self.conn_hint.show()
+            return
+        host = found[0][0]
+        others = sorted({h for h, _ in found if h != host})
+        self.host_edit.setText(host)
+        self.save_config()
+        self.log(f"Procurar: achei {', '.join(f'{h}:{p}' for h, p in found)}")
+        self.test_connection()
+        if others:
+            self.conn_hint.setText(f"Também respondeu: {', '.join(others)}.")
+            self.conn_hint.show()
+
+    def on_host_found(self, host: str) -> None:
+        self.host_edit.setText(host)
+        self.save_config()
+        set_pill(self.pill, "DBI pronto", "pillOk")
+        self.conn_hint.setText(f"O IP do Switch mudou. Achei o DBI em {host} e já troquei.")
+        self.conn_hint.show()
 
     def host(self) -> str:
         host = clean_host(self.host_edit.text())
@@ -1481,7 +1759,8 @@ class MainWindow(QMainWindow):
             set_pill(self.pill, "Sem resposta", "pillBad")
             hint = (
                 "Nada respondeu nesse IP. Confira se o PC e o Switch estão no mesmo Wi-Fi, "
-                "se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão."
+                "se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão. "
+                "O Procurar acha o Switch na rede sozinho."
             )
         else:
             set_pill(self.pill, "Sem resposta", "pillBad")

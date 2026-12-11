@@ -154,7 +154,9 @@ A consulta é anônima, sem token dentro do app. Por isso **só funciona com o r
 
 ### Lançar uma versão nova
 
-Mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml` e faça o commit. Depois, na aba **Actions**, abra **app-windows**, clique em **Run workflow** e marque **publicar**. O GitHub Actions gera o .exe, calcula o SHA-256, cria a tag `v<versão>` e publica o Release. Criar a tag na mão (`git tag v0.4.0` e `git push origin v0.4.0`) faz a mesma coisa.
+O Release sai sozinho. Basta subir para a `main` um commit que muda a versão em `src/cartucho/__init__.py` (e no `pyproject.toml`). Quando os testes passam, o GitHub Actions vê que essa versão ainda não tem Release, gera o .exe, calcula o SHA-256, cria a tag `v<versão>` e publica. Commits que não mudam a versão não geram Release.
+
+Se precisar, o botão **Run workflow** do **app-windows**, com **publicar** marcado, ou uma tag criada na mão (`git tag v0.4.0` e `git push origin v0.4.0`) fazem a mesma coisa.
 
 ---
 

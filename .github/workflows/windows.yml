@@ -1,11 +1,20 @@
 name: app-windows
 
-# Gera o Cartucho.exe (um arquivo só, abre com dois cliques).
-# - "Run workflow" na aba Actions: gera o .exe como artefato. Marcando
-#   "publicar", também cria a tag v<versão do código> e publica o Release.
-# - Tag v* (ex: v0.3.0): gera o .exe e publica o Release.
-# O Release leva o .exe e o SHA-256. É dele que o Cartucho se atualiza sozinho.
+# Gera o Cartucho.exe (um arquivo só, abre com dois cliques) e publica o
+# Release sozinho, sem ninguém clicar em nada:
+# - Depois que os testes passam na main, se a versão do código
+#   (src/cartucho/__init__.py) ainda não tem Release, ele gera o .exe,
+#   cria a tag v<versão> e publica o Release com o .exe e o SHA-256.
+#   Se a versão já tem Release, não faz nada.
+# - "Run workflow" na aba Actions: gera o .exe como artefato (marcando
+#   "publicar", publica também, se a versão ainda não tiver Release).
+# - Tag v* criada na mão: publica aquela versão.
+# É desse Release que o Cartucho baixa a atualização sozinho.
 on:
+  workflow_run:
+    workflows: [testes]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publicar:
@@ -18,47 +27,84 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: app-windows-release
+  cancel-in-progress: false
+
 jobs:
   exe:
+    # Só segue o workflow_run se os testes passaram num push na main.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install . pyinstaller
-      - name: Conferir se a tag bate com a versão do código
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Ver a versão e se já tem Release
+        id: versao
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python -c "import cartucho; print(cartucho.__version__)")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          version=$(python -c "import re; print(re.search(r'__version__ = \"([^\"]+)\"', open('src/cartucho/__init__.py', encoding='utf-8').read()).group(1))")
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$tag" != "$GITHUB_REF_NAME" ]; then
             echo "A tag $GITHUB_REF_NAME não bate com a versão $version do código."
             exit 1
           fi
-      - run: pyinstaller --noconfirm --onefile --windowed --name Cartucho packaging/cartucho_app.py
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exists=true
+          else
+            exists=false
+          fi
+          publicar=false
+          case "$GITHUB_EVENT_NAME" in
+            workflow_run) [ "$exists" = false ] && publicar=true ;;
+            push) [ "$exists" = false ] && publicar=true ;;
+            workflow_dispatch)
+              if [ "${{ inputs.publicar }}" = "true" ]; then
+                [ "$exists" = true ] && { echo "O Release $tag já existe. Mude a versão no código antes."; exit 1; }
+                publicar=true
+              fi ;;
+          esac
+          build=true
+          [ "$GITHUB_EVENT_NAME" = "workflow_run" ] && [ "$publicar" = false ] && build=false
+          echo "Versão $version, Release existe: $exists, publicar: $publicar"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publicar=$publicar" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - if: steps.versao.outputs.build == 'true'
+        run: pip install . pyinstaller
+      - if: steps.versao.outputs.build == 'true'
+        run: pyinstaller --noconfirm --onefile --windowed --name Cartucho packaging/cartucho_app.py
       - name: Calcular o SHA-256
+        if: steps.versao.outputs.build == 'true'
         shell: bash
         run: |
           cd dist
           sha256sum Cartucho.exe > Cartucho.exe.sha256
           cat Cartucho.exe.sha256
-      - uses: actions/upload-artifact@v4
+      - if: steps.versao.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: Cartucho-windows
           path: |
             dist/Cartucho.exe
             dist/Cartucho.exe.sha256
       - name: Publicar o Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publicar
+        if: steps.versao.outputs.publicar == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.versao.outputs.tag }}
+          TARGET: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          tag="v$(python -c "import cartucho; print(cartucho.__version__)")"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "O Release $tag já existe. Mude a versão no código antes de publicar de novo."
-            exit 1
-          fi
-          gh release create "$tag" dist/Cartucho.exe dist/Cartucho.exe.sha256 \
-            --target "$GITHUB_SHA" --title "Cartucho $tag" --generate-notes
+          gh release create "$TAG" dist/Cartucho.exe dist/Cartucho.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
+            --title "Cartucho $TAG" --generate-notes

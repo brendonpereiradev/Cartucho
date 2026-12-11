@@ -173,3 +173,25 @@ def test_home_server_liga_e_desliga(window, tmp_path):
     finally:
         page.toggle.click()
     assert page.pill.text() == "Desligado"
+
+
+def test_testar_cola_endereco_do_dbi(window, qtbot, fake_switch):
+    # Colar o endereço como o DBI mostra (ftp://IP:porta) também funciona.
+    window.host_edit.setText(f"ftp://{fake_switch.host}:{fake_switch.port}/")
+    window.files_page.port.setValue(fake_switch.port)
+    window.install_page.port.setValue(free_port())
+    window.btn_test.click()
+    qtbot.waitUntil(lambda: window.btn_test.isEnabled(), timeout=10000)
+    assert window.host_edit.text() == fake_switch.host
+    assert window.pill.text() == "FTP ok, DBI off"
+    assert "Run FTP server" in window.conn_hint.text()
+
+
+def test_testar_dbi_fechado(window, qtbot):
+    window.host_edit.setText("127.0.0.1")
+    window.files_page.port.setValue(free_port())
+    window.install_page.port.setValue(free_port())
+    window.btn_test.click()
+    qtbot.waitUntil(lambda: window.btn_test.isEnabled(), timeout=10000)
+    assert window.pill.text() == "DBI fechado"
+    assert "Run FTP server" in window.conn_hint.text()

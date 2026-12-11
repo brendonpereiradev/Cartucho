@@ -136,6 +136,18 @@ Não é 100% sem toque, então fica registrado:
 - **Destino SD ou memória interna** e outras opções de instalação são as do DBI. A documentação do DBI não detalha como escolher isso pela porta 6000, então confira no próprio DBI.
 - O Cartucho foi testado com um servidor FTP falso no PC (veja os testes), não com um Switch de verdade. O comportamento da porta 6000 vem da documentação do DBI. Vale testar com um arquivo pequeno antes de deixar uma fila grande rodando.
 
+### Se o Testar não responder
+
+O botão Testar tenta as portas 5000 (arquivos) e 6000 (instalação do DBI) e diz onde parou:
+
+| Aviso | O que fazer |
+| --- | --- |
+| DBI pronto | Tudo certo, pode instalar. |
+| FTP ok, DBI off | Só a porta 5000 respondeu. Para instalar, abra o DBI em **Run FTP server** (o ftpd sozinho não instala). |
+| DBI fechado | O Switch respondeu, mas o FTP está desligado. Abra o DBI em **Run FTP server** e deixe nessa tela. |
+| Sem resposta | Nada respondeu nesse IP. Confira se o PC e o Switch estão no mesmo Wi-Fi (rede de visitante costuma isolar os aparelhos), se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão. |
+| IP inválido | Use só os números do IP, ex: `192.168.0.50`. Se colar o endereço do DBI (`ftp://192.168.0.50:5000`), o Cartucho tira o resto sozinho. |
+
 ### Home server (alternativa)
 
 Na tela **Home server**, escolha a pasta e clique em **Ligar servidor**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.

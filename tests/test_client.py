@@ -119,3 +119,49 @@ def test_human_size():
     assert human_size(1536) == "1.5 KB"
     assert human_size(5 * 1024**3) == "5.0 GB"
     assert human_size(None) == "-"
+
+
+def test_clean_host():
+    from cartucho.client import clean_host
+
+    assert clean_host("192.168.0.50") == "192.168.0.50"
+    assert clean_host(" 192.168.0.50 ") == "192.168.0.50"
+    assert clean_host("192.168.0.50:5000") == "192.168.0.50"
+    assert clean_host("ftp://192.168.0.50:5000/") == "192.168.0.50"
+    assert clean_host("ftp://anonymous@192.168.0.50:6000") == "192.168.0.50"
+    assert clean_host("switch.local") == "switch.local"
+    assert clean_host("[fe80::1]:5000") == "fe80::1"
+    assert clean_host("") == ""
+
+
+def test_probe_results(fake_switch):
+    import socket
+    import socketserver
+    import threading
+
+    from cartucho.client import PROBE_BAD_HOST, PROBE_CLOSED, PROBE_NOT_FTP, PROBE_OK, probe
+
+    host, port = fake_switch.host, fake_switch.port
+    assert probe(host, port, timeout=3)[0] == PROBE_OK
+
+    # Porta fechada: abre e fecha um socket para pegar uma porta livre.
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    free = sock.getsockname()[1]
+    sock.close()
+    assert probe("127.0.0.1", free, timeout=3)[0] == PROBE_CLOSED
+
+    # Algo que aceita a conexão mas não fala FTP.
+    class Silent(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.recv(1)
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), Silent)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert probe("127.0.0.1", server.server_address[1], timeout=1)[0] == PROBE_NOT_FTP
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert probe("nao existe!", 5000, timeout=2)[0] == PROBE_BAD_HOST

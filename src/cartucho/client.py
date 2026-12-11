@@ -295,3 +295,53 @@ def human_size(num: Optional[float]) -> str:
             return f"{num:.0f} {unit}" if unit == "B" else f"{num:.1f} {unit}"
         num /= 1024
     return f"{num:.1f} GB"
+
+
+def clean_host(text: str) -> str:
+    """Deixa só o IP ou nome do Switch.
+
+    O DBI e o ftpd mostram o endereço como "ftp://192.168.0.50:5000" ou
+    "192.168.0.50:5000". Se isso for colado inteiro no campo, a conexão falha,
+    então tira o "ftp://", a porta, a barra do final e espaços.
+    """
+    host = (text or "").strip()
+    if "://" in host:
+        host = host.split("://", 1)[1]
+    if "@" in host:
+        host = host.rsplit("@", 1)[1]
+    host = host.split("/", 1)[0].strip()
+    if host.startswith("[") and "]" in host:  # IPv6 entre colchetes
+        return host[1 : host.index("]")]
+    if host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host.strip()
+
+
+# Resultado de probe(): o que aconteceu ao tentar falar com uma porta.
+PROBE_OK = "ok"  # FTP respondeu e aceitou o login
+PROBE_NOT_FTP = "nao_ftp"  # a porta abriu, mas o FTP não aceitou o login
+PROBE_CLOSED = "fechada"  # o Switch respondeu, mas a porta está fechada
+PROBE_NO_ROUTE = "sem_rede"  # nada respondeu nesse IP (rede, IP errado, Switch dormindo)
+PROBE_BAD_HOST = "ip_invalido"  # o texto do campo não é um IP ou nome válido
+
+
+def probe(host: str, port: int, timeout: float = 8, user: str = "anonymous", password: str = "") -> tuple[str, str]:
+    """Testa uma porta em duas etapas e diz onde parou: (resultado, detalhe)."""
+    import socket
+
+    try:
+        sock = socket.create_connection((host, port), timeout=timeout)
+        sock.close()
+    except socket.gaierror as exc:
+        return PROBE_BAD_HOST, str(exc)
+    except ConnectionRefusedError as exc:
+        return PROBE_CLOSED, str(exc)
+    except (TimeoutError, socket.timeout) as exc:
+        return PROBE_NO_ROUTE, f"tempo esgotado ({exc})"
+    except OSError as exc:
+        return PROBE_NO_ROUTE, str(exc)
+    try:
+        with SwitchFTP(host, port=port, user=user, password=password, timeout=timeout):
+            return PROBE_OK, "ok"
+    except CartuchoError as exc:
+        return PROBE_NOT_FTP, str(exc.__cause__ or exc)

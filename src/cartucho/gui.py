@@ -46,7 +46,20 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, settings, updater
-from .client import CartuchoError, RemoteEntry, SwitchFTP, human_size, normalize_remote, plan_uploads
+from .client import (
+    PROBE_BAD_HOST,
+    PROBE_CLOSED,
+    PROBE_NO_ROUTE,
+    PROBE_OK,
+    CartuchoError,
+    RemoteEntry,
+    SwitchFTP,
+    clean_host,
+    human_size,
+    normalize_remote,
+    plan_uploads,
+    probe,
+)
 from .icons import brand_icon, brand_pixmap, icon, pixmap
 from .install import (
     BASE,
@@ -1165,6 +1178,10 @@ class MainWindow(QMainWindow):
         self.btn_test.clicked.connect(self.test_connection)
         test_row.addWidget(self.btn_test)
         conn_layout.addLayout(test_row)
+        self.conn_hint = label("", "hint")
+        self.conn_hint.setWordWrap(True)
+        self.conn_hint.hide()
+        conn_layout.addWidget(self.conn_hint)
         side_layout.addWidget(conn)
 
         outer.addWidget(side)
@@ -1183,7 +1200,10 @@ class MainWindow(QMainWindow):
             nav.setIcon(icon(nav.property("icon_name"), RED if i == index else MUTED))
 
     def host(self) -> str:
-        return self.host_edit.text().strip()
+        host = clean_host(self.host_edit.text())
+        if host != self.host_edit.text():
+            self.host_edit.setText(host)
+        return host
 
     def log(self, text: str) -> None:
         self.history.append(f"{time.strftime('%H:%M:%S')}  {text}")
@@ -1218,13 +1238,7 @@ class MainWindow(QMainWindow):
         ports = (self.files_page.port.value(), self.install_page.port.value())
 
         def work():
-            result = {}
-            for port in ports:
-                try:
-                    with SwitchFTP(host, port=port, timeout=5):
-                        result[port] = True
-                except CartuchoError:
-                    result[port] = False
+            result = {port: probe(host, port) for port in ports}
             self.bridge.connection.emit(result)
 
         threading.Thread(target=work, daemon=True).start()
@@ -1232,15 +1246,48 @@ class MainWindow(QMainWindow):
     def on_connection(self, result: dict) -> None:
         self.btn_test.setEnabled(True)
         send_port, install_port = self.files_page.port.value(), self.install_page.port.value()
-        if result.get(install_port):
+        send, send_detail = result.get(send_port, (PROBE_NO_ROUTE, ""))
+        inst, inst_detail = result.get(install_port, (PROBE_NO_ROUTE, ""))
+        for port, (kind, detail) in sorted(result.items()):
+            self.log(f"Teste porta {port}: {kind} ({detail})")
+        if inst == PROBE_OK:
             set_pill(self.pill, "DBI pronto", "pillOk")
-        elif result.get(send_port):
+            hint = ""
+        elif send == PROBE_OK:
             set_pill(self.pill, "FTP ok, DBI off", "pillOff")
+            hint = (
+                f"A porta {send_port} respondeu, mas a {install_port} não. "
+                "Para instalar, abra o DBI e escolha Run FTP server (o ftpd sozinho não instala)."
+            )
+        elif PROBE_BAD_HOST in (send, inst):
+            set_pill(self.pill, "IP inválido", "pillBad")
+            hint = "Esse IP não parece certo. Use só os números, ex: 192.168.0.50."
+        elif send == PROBE_CLOSED and inst == PROBE_CLOSED:
+            set_pill(self.pill, "DBI fechado", "pillBad")
+            hint = (
+                "O Switch respondeu, mas o FTP está desligado. "
+                "Abra o DBI e escolha Run FTP server, e deixe nessa tela."
+            )
+        elif PROBE_NO_ROUTE in (send, inst) and send != PROBE_CLOSED and inst != PROBE_CLOSED:
+            set_pill(self.pill, "Sem resposta", "pillBad")
+            hint = (
+                "Nada respondeu nesse IP. Confira se o PC e o Switch estão no mesmo Wi-Fi, "
+                "se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão."
+            )
         else:
             set_pill(self.pill, "Sem resposta", "pillBad")
+            hint = f"A porta respondeu, mas não aceitou a conexão FTP. Detalhe: {inst_detail or send_detail}"
+        self.conn_hint.setText(hint)
+        self.conn_hint.setVisible(bool(hint))
+        names = {
+            PROBE_OK: "ok",
+            PROBE_CLOSED: "fechada",
+            PROBE_NO_ROUTE: "sem resposta",
+            PROBE_BAD_HOST: "IP inválido",
+        }
         self.pill.setToolTip(
-            f"Porta {send_port} (arquivos): {'ok' if result.get(send_port) else 'sem resposta'}\n"
-            f"Porta {install_port} (instalação do DBI): {'ok' if result.get(install_port) else 'sem resposta'}"
+            f"Porta {send_port} (arquivos): {names.get(send, 'não é FTP')}\n"
+            f"Porta {install_port} (instalação do DBI): {names.get(inst, 'não é FTP')}"
         )
 
     # ------------------------------------------------------------------

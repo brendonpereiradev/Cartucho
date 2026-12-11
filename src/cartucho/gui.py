@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, settings, updater
 from .client import CartuchoError, RemoteEntry, SwitchFTP, human_size, normalize_remote, plan_uploads
-from .icons import icon, pixmap
+from .icons import brand_icon, brand_pixmap, icon, pixmap
 from .install import (
     BASE,
     DEFAULT_STATE_FILE,
@@ -1090,7 +1090,7 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge()
         self.history: list[str] = []
         self.setWindowTitle("Cartucho")
-        self.setWindowIcon(icon("cartridge", RED, 64))
+        self.setWindowIcon(brand_icon())
         self.resize(1120, 740)
         self.setMinimumSize(960, 640)
 
@@ -1111,7 +1111,7 @@ class MainWindow(QMainWindow):
         brand = QHBoxLayout()
         brand.setSpacing(10)
         logo = QLabel()
-        logo.setPixmap(pixmap("cartridge", RED, 32, 1.8))
+        logo.setPixmap(brand_pixmap(36))
         brand.addWidget(logo)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(0)
@@ -1338,6 +1338,7 @@ class MainWindow(QMainWindow):
 def create_app(argv: Optional[list[str]] = None) -> QApplication:
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Cartucho")
+    app.setWindowIcon(brand_icon())
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setFont(pick_font())
@@ -1346,6 +1347,14 @@ def create_app(argv: Optional[list[str]] = None) -> QApplication:
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        # Faz o Windows usar o ícone do Cartucho na barra de tarefas, e não o do Python.
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Cartucho.App")
+        except (AttributeError, OSError):
+            pass
     app = create_app()
     window = MainWindow()
     window.show()

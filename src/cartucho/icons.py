@@ -57,3 +57,71 @@ def pixmap(name: str, color: str = "#e8eaed", size: int = 18, stroke: float = 2.
 
 def icon(name: str, color: str = "#e8eaed", size: int = 18) -> QIcon:
     return QIcon(pixmap(name, color, size))
+
+
+# Logo do Cartucho (mesmo desenho de docs/brand/cartucho-mark.svg e
+# cartucho-mark-small.svg; a versão pequena fica legível em 16 a 32 px).
+BRAND_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">Cartucho</title>
+  <defs>
+    <linearGradient id="ct-tile" x1="0" y1="0" x2="0" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e222a"/>
+      <stop offset="1" stop-color="#0f1115"/>
+    </linearGradient>
+    <linearGradient id="ct-edge" x1="0" y1="0" x2="128" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#19c3e6"/>
+      <stop offset="1" stop-color="#ff3b47"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#ct-tile)"/>
+  <path d="M40 18 H78 L90 30 V94 A6 6 0 0 1 84 100 H44 A6 6 0 0 1 38 94 V24 A6 6 0 0 1 44 18 Z" fill="#e8eaed"/>
+  <rect x="45" y="30" width="38" height="40" rx="4" fill="#272c35"/>
+  <rect x="49" y="36" width="15" height="28" rx="3" fill="#ff3b47"/>
+  <rect x="64" y="36" width="15" height="28" rx="3" fill="#19c3e6"/>
+  <g fill="#8b929e">
+    <rect x="47" y="84" width="4" height="9" rx="1.5"/>
+    <rect x="55" y="84" width="4" height="9" rx="1.5"/>
+    <rect x="63" y="84" width="4" height="9" rx="1.5"/>
+    <rect x="71" y="84" width="4" height="9" rx="1.5"/>
+    <rect x="79" y="84" width="4" height="9" rx="1.5"/>
+  </g>
+  <rect x="30" y="110" width="68" height="6" rx="3" fill="url(#ct-edge)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="url(#ct-edge)" stroke-opacity="0.55" stroke-width="3"/>
+</svg>"""
+
+BRAND_SMALL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">Cartucho</title>
+  <rect width="128" height="128" rx="26" fill="#171a20"/>
+  <path d="M30 10 H82 L100 28 V110 A8 8 0 0 1 92 118 H36 A8 8 0 0 1 28 110 V18 A8 8 0 0 1 36 10 Z" fill="#e8eaed"/>
+  <rect x="38" y="30" width="26" height="52" rx="5" fill="#ff3b47"/>
+  <rect x="64" y="30" width="26" height="52" rx="5" fill="#19c3e6"/>
+  <rect x="40" y="96" width="48" height="10" rx="5" fill="#8b929e"/>
+</svg>"""
+
+
+def _render(svg: str, size: int) -> QPixmap:
+    renderer = QSvgRenderer(QByteArray(svg.encode()))
+    image = QPixmap(QSize(size, size))
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    renderer.render(painter)
+    painter.end()
+    return image
+
+
+@lru_cache(maxsize=None)
+def brand_pixmap(size: int) -> QPixmap:
+    """Logo do Cartucho no tamanho pedido, nítida em telas de alta densidade."""
+    scale = 2
+    image = _render(BRAND_SMALL_SVG if size <= 32 else BRAND_SVG, size * scale)
+    image.setDevicePixelRatio(scale)
+    return image
+
+
+def brand_icon() -> QIcon:
+    """Ícone da janela e da barra de tarefas, com vários tamanhos."""
+    result = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        result.addPixmap(_render(BRAND_SMALL_SVG if size <= 32 else BRAND_SVG, size))
+    return result

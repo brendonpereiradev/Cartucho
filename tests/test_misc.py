@@ -43,3 +43,16 @@ def test_group_e_preview(tmp_path):
 
 def test_dbi_config_line():
     assert dbi_config_line("192.168.0.10", 8000) == "Cartucho=ApacheHTTP|http://192.168.0.10:8000/"
+
+
+def test_brand_icon_has_all_sizes(qtbot):
+    from cartucho.icons import brand_icon, brand_pixmap
+
+    icon = brand_icon()
+    assert not icon.isNull()
+    sizes = {s.width() for s in icon.availableSizes()}
+    assert {16, 32, 48, 256} <= sizes
+    image = brand_pixmap(36).toImage()
+    # O canto do ladrilho é transparente e o centro (o cartucho) não.
+    assert image.pixelColor(0, 0).alpha() == 0
+    assert image.pixelColor(image.width() // 2, image.height() // 2).alpha() == 255

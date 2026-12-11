@@ -88,3 +88,54 @@ def test_wait_for_switch_desiste(tmp_path):
 
 def test_wait_for_switch_conecta(fake_switch):
     wait_for_switch(fake_switch.host, fake_switch.port, max_wait=0)
+
+
+def test_ordem_base_atualizacao_dlc_por_title_id(tmp_path):
+    from cartucho.install import order_queue
+
+    nomes = [
+        "Jogo A [0100AAAA00001001][v0].nsp",  # DLC 1 do jogo A
+        "Jogo A [0100AAAA00000800][v65536].nsp",  # atualização do A
+        "Jogo B [0100BBBB00000000][v0].nsp",  # base do B
+        "Jogo A [0100AAAA00001002][v0].nsp",  # DLC 2 do A
+        "Jogo A [0100AAAA00000000][v0].nsp",  # base do A
+        "Jogo B [0100BBBB00000800][v131072].nsp",  # atualização do B
+    ]
+    files = []
+    for nome in nomes:
+        f = tmp_path / nome
+        f.write_bytes(b"x")
+        files.append(f)
+
+    ordem = [f.name for f in order_queue(files)]
+    assert ordem == [
+        "Jogo A [0100AAAA00000000][v0].nsp",
+        "Jogo A [0100AAAA00000800][v65536].nsp",
+        "Jogo A [0100AAAA00001001][v0].nsp",
+        "Jogo A [0100AAAA00001002][v0].nsp",
+        "Jogo B [0100BBBB00000000][v0].nsp",
+        "Jogo B [0100BBBB00000800][v131072].nsp",
+    ]
+
+
+def test_classify_sem_title_id_usa_palavras(tmp_path):
+    from cartucho.install import BASE, DLC, UPDATE, classify
+
+    assert classify(tmp_path / "Meu Jogo.nsp").kind == BASE
+    assert classify(tmp_path / "Meu Jogo [UPD].nsp").kind == UPDATE
+    assert classify(tmp_path / "Meu_Jogo_Update_v2.nsp").kind == UPDATE
+    assert classify(tmp_path / "Meu Jogo (DLC).nsp").kind == DLC
+    item = classify(tmp_path / "X [01007EF00011F001].nsz")
+    assert item.kind == DLC and item.base_id == 0x01007EF00011E000
+
+
+def test_find_installables_ordena_pasta_do_jogo(tmp_path):
+    pasta = tmp_path / "Meu Jogo"
+    pasta.mkdir()
+    for nome in ["Meu Jogo DLC.nsp", "Meu Jogo Update.nsp", "Meu Jogo.nsp"]:
+        (pasta / nome).write_bytes(b"x")
+    assert [f.name for f in find_installables([pasta])] == [
+        "Meu Jogo.nsp",
+        "Meu Jogo Update.nsp",
+        "Meu Jogo DLC.nsp",
+    ]

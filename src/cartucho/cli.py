@@ -24,6 +24,7 @@ from .install import (
     DBI_INSTALL_PORT,
     DEFAULT_STATE_FILE,
     InstallState,
+    classify,
     find_installables,
     install_queue,
     wait_for_switch,
@@ -174,9 +175,10 @@ def run_install(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     print(f"Fila: {len(files)} arquivo(s), {len(pending)} para instalar.")
 
     if args.dry_run:
-        for file in files:
+        for position, file in enumerate(files, start=1):
+            item = classify(file)
             mark = "já instalado" if state.is_done(file) else human_size(file.stat().st_size)
-            print(f"  {file.name}  ({mark})")
+            print(f"  {position:>3}. [{item.kind}] {file.name}  ({mark})")
         return 0
 
     if not args.host:

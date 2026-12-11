@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,7 +55,84 @@ def find_installables(paths: Iterable[str | os.PathLike]) -> list[Path]:
     unique: dict[Path, None] = {}
     for path in found:
         unique.setdefault(path.resolve(), None)
-    return list(unique)
+    return order_queue(list(unique))
+
+
+# ----------------------------------------------------------------------
+# Ordem da fila: jogo base, depois atualização, depois DLC
+# ----------------------------------------------------------------------
+BASE, UPDATE, DLC = "base", "atualização", "DLC"
+_KIND_RANK = {BASE: 0, UPDATE: 1, DLC: 2}
+_TITLE_ID = re.compile(r"(?<![0-9A-Fa-f])(01[0-9A-Fa-f]{14})(?![0-9A-Fa-f])")
+_UPDATE_WORDS = re.compile(r"\b(upd|update|patch|atualiza[cç][aã]o)\b", re.IGNORECASE)
+_DLC_WORDS = re.compile(r"\b(dlc|addon|add-on|aoc)\b", re.IGNORECASE)
+
+
+@dataclass
+class QueueItem:
+    """Como o Cartucho entendeu um arquivo da fila."""
+
+    path: Path
+    kind: str
+    title_id: Optional[int]
+    base_id: Optional[int]
+
+    @property
+    def title_id_hex(self) -> str:
+        return f"{self.title_id:016X}" if self.title_id is not None else "?"
+
+
+def classify(path: Path) -> QueueItem:
+    """Descobre se o arquivo é jogo base, atualização ou DLC.
+
+    Usa o title ID no nome do arquivo quando ele existe (o padrão
+    ``Nome [0100ABCD12340000][v0].nsp``). Pelas regras de title ID do Switch:
+    o jogo base termina em ``000``, a atualização é o ID base com ``800`` no
+    fim, e a DLC é o ID base somado de ``0x1000`` mais o número da DLC.
+    Sem title ID, olha palavras no nome (UPD, Update, DLC). Se nada bater,
+    trata como jogo base.
+    """
+    name = path.stem.replace("_", " ")
+    match = _TITLE_ID.search(name)
+    if match:
+        title_id = int(match.group(1), 16)
+        low = title_id & 0xFFF
+        if low == 0x000:
+            return QueueItem(path, BASE, title_id, title_id)
+        if low == 0x800:
+            return QueueItem(path, UPDATE, title_id, title_id & ~0xFFF)
+        return QueueItem(path, DLC, title_id, (title_id - 0x1000) & ~0xFFF)
+    if _DLC_WORDS.search(name):
+        return QueueItem(path, DLC, None, None)
+    if _UPDATE_WORDS.search(name):
+        return QueueItem(path, UPDATE, None, None)
+    return QueueItem(path, BASE, None, None)
+
+
+def order_queue(files: list[Path]) -> list[Path]:
+    """Põe cada jogo na ordem base, atualização, DLC.
+
+    Arquivos do mesmo jogo (mesmo title ID base) ficam juntos, na ordem em
+    que o jogo apareceu pela primeira vez. Arquivos sem title ID ficam
+    agrupados pela pasta onde estão.
+    """
+    items = [classify(f) for f in files]
+    first_seen: dict[object, int] = {}
+
+    def group(item: QueueItem) -> object:
+        if item.base_id is not None:
+            return ("id", item.base_id)
+        return ("pasta", str(item.path.parent))
+
+    for position, item in enumerate(items):
+        first_seen.setdefault(group(item), position)
+
+    def sort_key(pair):
+        position, item = pair
+        dlc_number = (item.title_id or 0) & 0xFFF if item.kind == DLC else 0
+        return (first_seen[group(item)], _KIND_RANK[item.kind], dlc_number, position)
+
+    return [item.path for _, item in sorted(enumerate(items), key=sort_key)]
 
 
 class InstallState:

@@ -75,17 +75,32 @@ cartucho --host 192.168.0.50 install ~/MeusDumps --wait 30
 
 O que acontece:
 
-- Ele procura NSP, NSZ, XCI e XCZ dentro da pasta (inclusive subpastas).
+- Ele procura NSP, NSZ, XCI e XCZ dentro da pasta (inclusive subpastas) e manda todos.
+- Cada jogo vai na ordem **base, atualização, DLC** (veja abaixo como ele descobre isso).
 - Com `--wait 30`, ele espera até 30 minutos o DBI aparecer na rede antes de começar. Dá para rodar o comando primeiro e abrir o DBI depois.
 - Cada arquivo vai para a porta 6000 numa conexão própria. Se cair, ele espera e tenta de novo (`--retries`, padrão 3).
 - O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. Se o PC desligar no meio, é só rodar de novo que ele pula o que já terminou. Use `--again` para ignorar essa lista.
 - No fim aparece um resumo com o que foi enviado, pulado e o que deu erro.
 
-Para conferir a fila sem enviar nada:
+Para conferir a fila e a ordem sem enviar nada:
 
 ```bash
 cartucho install ~/MeusDumps --dry-run
 ```
+
+### Jogo base, atualização e DLC
+
+Um jogo muitas vezes vem em vários arquivos. Pode jogar tudo na mesma pasta que o Cartucho organiza a fila assim: primeiro o jogo base, depois a atualização, depois as DLCs (DLC 1, 2, 3...), e só então passa para o próximo jogo.
+
+Para saber o que é cada arquivo, ele lê o title ID que costuma vir no nome, tipo `Jogo [0100AAAA00000000][v0].nsp`:
+
+| Final do title ID | O que é |
+| --- | --- |
+| `...000` | jogo base |
+| `...800` | atualização do mesmo jogo |
+| outro (o ID base + `0x1000` + número da DLC) | DLC |
+
+Se o nome não tiver title ID, ele procura palavras como `UPD`, `Update` ou `DLC` no nome, e o resto conta como jogo base. Nesse caso, arquivos da mesma pasta ficam juntos. O `--dry-run` mostra como cada arquivo foi entendido, então dá para conferir antes de deixar rodando.
 
 ### O que ainda depende de você
 

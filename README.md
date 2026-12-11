@@ -1,53 +1,91 @@
-# Cartucho
+<h1 align="center">Cartucho</h1>
 
-App com janela para mandar e instalar arquivos no Nintendo Switch pela rede local. Você arrasta os jogos, o Cartucho organiza a fila por jogo (base, atualização, DLC) e manda tudo para o DBI instalar, um por um. Dá para deixar rodando de madrugada.
+<p align="center">
+  App com janela para mandar e instalar arquivos no Nintendo Switch pela rede local, com fila de instalação pelo DBI.
+</p>
+
+---
+
+## Sobre o projeto
+
+O **Cartucho** manda arquivos do computador para o Nintendo Switch pela rede de casa. Você arrasta os jogos, o Cartucho organiza a fila por jogo (base, atualização, DLC) e manda tudo para o DBI instalar, um por um. Dá para deixar rodando de madrugada.
 
 ![Tela de instalação do Cartucho](docs/tela-instalar.png)
 
 O Cartucho só transfere arquivos que você já tem no seu computador (seus dumps, saves, homebrew, mods). Ele não baixa, não indica e não distribui jogos.
 
-## O que tem na janela
+O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro), `icons.py` (ícones em SVG), `client.py` (conexão FTP, listar, criar pasta, enviar), `install.py` (fila de instalação e ordem base, atualização e DLC), `serve.py` (servidor HTTP para o Home server do DBI), `settings.py` (guarda IP, portas e pastas) e `updater.py` (atualização automática pelo GitHub Releases). A pasta `packaging/` tem a entrada usada para gerar o .exe e `tests/` tem os testes com pytest.
 
-- **Instalar jogos**: arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Tentar de novo as falhas".
-- **Arquivos no SD**: navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000).
-- **Home server**: liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`.
-- **Seu Switch** (barra da esquerda): o IP fica salvo e o botão Testar diz se o FTP e o DBI estão respondendo.
+---
 
-A interface é feita com [PySide6](https://doc.qt.io/qtforpython-6/) (Qt), com tema escuro.
+## Funcionalidades
 
-## Instalação
+| Funcionalidade | Descrição |
+|---|---|
+| Instalar jogos | Arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Tentar de novo as falhas". |
+| Arquivos no SD | Navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000). |
+| Home server | Liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`. |
+| Seu Switch | Na barra da esquerda, o IP fica salvo e o botão Testar diz se o FTP e o DBI estão respondendo. |
+| Fila resistente | Cada arquivo vai numa conexão própria, com novas tentativas se cair, e o que já foi instalado fica anotado para não repetir. |
+| Atualização automática | O Cartucho.exe se atualiza sozinho pelo último Release do GitHub, conferindo o SHA-256. |
 
-### Windows (arquivo .exe)
+---
 
-Baixe o `Cartucho.exe` da página **Releases** do repositório e dê dois cliques. Ele se atualiza sozinho (veja abaixo), então só precisa baixar uma vez.
+## Stack
 
-### Rodando pelo código (Windows, Linux ou macOS)
+- **Python 3.10 ou mais novo**: app inteiro, com `ftplib` para o FTP e `http.server` para o Home server.
+- **PySide6 (Qt)**: interface com tema escuro.
+- **PyInstaller**: geração do `Cartucho.exe` de um arquivo só.
+- **pytest, pytest-qt e pyftpdlib**: testes com servidor FTP falso e janela sem tela.
+- **GitHub Actions**: testes em cada push e publicação do .exe no Release.
 
-Precisa de Python 3.10 ou mais novo.
+---
 
-```bash
-git clone https://github.com/brendonpereiradev/cartucho.git
-cd cartucho
-python -m venv .venv
-# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install .
-```
+## Como executar
 
-Depois disso, para abrir a janela: `cartucho` (ou `python -m cartucho`).
+Há duas formas de usar o Cartucho:
 
-## Atualização automática
+| | Baixar o release | Executar o código-fonte |
+|---|---|---|
+| Para quem | Quem só quer instalar os jogos no Switch. | Quem vai alterar ou testar o código, ou usa Linux ou macOS. |
+| O que baixar | `Cartucho.exe`, um arquivo único. | O repositório inteiro, com `git clone`. |
+| Precisa do Python | Não. | Sim, o Python 3.10 ou mais novo. |
+| Atualização | Sozinho, ao abrir. | Avisa na barra da esquerda; atualize com `git pull` e `pip install .`. |
 
-Toda vez que abre, o Cartucho pergunta ao GitHub qual é o último Release deste repositório. Não precisa clicar em nada:
+Nas duas formas é preciso ter, no Switch, o DBI ou um servidor FTP homebrew (ftpd ou sys-ftpd), e o PC e o Switch na mesma rede.
 
-- **No Cartucho.exe**: se tiver versão nova, ele baixa o .exe novo para a mesma pasta, confere o SHA-256 publicado no Release, troca o arquivo e abre de novo já atualizado. Se a fila de instalação estiver rodando, ele espera e troca quando você fechar.
-- **Rodando pelo código**: ele só avisa na barra da esquerda que tem versão nova (aí é `git pull` e `pip install .`).
-- **Sem internet ou com erro**: abre normal e anota o motivo em `~/.cartucho/atualizacao.log`.
+### Opção 1: baixar o release
 
-A consulta é anônima, sem token dentro do app. Por isso **só funciona com o repositório público**: com ele privado, o GitHub responde que não achou nada e o Cartucho só anota isso no log.
+Baixe o `Cartucho.exe` da página **Releases** do repositório e dê dois cliques. Ele se atualiza sozinho (veja [Atualização automática](#atualização-automática)), então só precisa baixar uma vez.
 
-Para lançar uma versão nova: mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml` e faça o commit. Depois, na aba **Actions**, abra **app-windows**, clique em **Run workflow** e marque **publicar**. O GitHub Actions gera o .exe, calcula o SHA-256, cria a tag `v<versão>` e publica o Release. Criar a tag na mão (`git tag v0.4.0` e `git push origin v0.4.0`) faz a mesma coisa.
+### Opção 2: executar o código-fonte
 
-## No Switch
+1. Clone o repositório e instale:
+
+   ```bash
+   git clone https://github.com/brendonpereiradev/cartucho.git
+   cd cartucho
+   python -m venv .venv
+   # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+   pip install .
+   ```
+
+2. Abra a janela com `cartucho` (ou `python -m cartucho`).
+
+### Comandos disponíveis
+
+| Comando | Descrição |
+|---|---|
+| `pip install .` | Instala o Cartucho e o comando `cartucho`. |
+| `cartucho` | Abre a janela. |
+| `pip install -e ".[dev]"` | Instala em modo de desenvolvimento, com as bibliotecas de teste. |
+| `pytest` | Executa os testes. Eles sobem um servidor FTP falso com o [pyftpdlib](https://github.com/giampaolo/pyftpdlib) e abrem a janela sem tela (`QT_QPA_PLATFORM=offscreen`), clicando nos botões com o pytest-qt. O GitHub Actions roda os testes em cada push. |
+
+---
+
+## Como usar
+
+### No Switch
 
 Funciona com servidores FTP homebrew:
 
@@ -56,7 +94,7 @@ Funciona com servidores FTP homebrew:
 
 O IP do Switch aparece na tela do DBI ou do ftpd, ou em Configurações > Internet.
 
-## Instalar de madrugada
+### Instalar de madrugada
 
 1. Abra o Cartucho e coloque o IP do Switch na barra da esquerda.
 2. Arraste a pasta com os jogos para a tela **Instalar jogos** e confira a prévia.
@@ -96,41 +134,43 @@ Não é 100% sem toque, então fica registrado:
 - **Destino SD ou memória interna** e outras opções de instalação são as do DBI. A documentação do DBI não detalha como escolher isso pela porta 6000, então confira no próprio DBI.
 - O Cartucho foi testado com um servidor FTP falso no PC (veja os testes), não com um Switch de verdade. O comportamento da porta 6000 vem da documentação do DBI. Vale testar com um arquivo pequeno antes de deixar uma fila grande rodando.
 
-## Home server (alternativa)
+### Home server (alternativa)
 
 Na tela **Home server**, escolha a pasta e clique em **Ligar servidor**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.
 
-## Cartão SD em FAT32
+### Cartão SD em FAT32
 
 Se o SD estiver em FAT32, nenhum arquivo maior que 4 GB cabe nele como um arquivo só. Isso vale para a tela Arquivos no SD.
 
-## Desenvolvimento
+### Atualização automática
 
-```bash
-pip install -e ".[dev]"
-pytest
-```
+Toda vez que abre, o Cartucho pergunta ao GitHub qual é o último Release deste repositório. Não precisa clicar em nada:
 
-Os testes sobem um servidor FTP falso com o [pyftpdlib](https://github.com/giampaolo/pyftpdlib) e abrem a janela sem tela (`QT_QPA_PLATFORM=offscreen`), clicando nos botões com o pytest-qt. O GitHub Actions roda os testes em cada push.
+- **No Cartucho.exe**: se tiver versão nova, ele baixa o .exe novo para a mesma pasta, confere o SHA-256 publicado no Release, troca o arquivo e abre de novo já atualizado. Se a fila de instalação estiver rodando, ele espera e troca quando você fechar.
+- **Rodando pelo código**: ele só avisa na barra da esquerda que tem versão nova (aí é `git pull` e `pip install .`).
+- **Sem internet ou com erro**: abre normal e anota o motivo em `~/.cartucho/atualizacao.log`.
 
-```
-src/cartucho/
-  gui.py       janela (PySide6)
-  icons.py     ícones em SVG
-  client.py    conexão FTP, listar, criar pasta, enviar
-  install.py   fila de instalação, ordem base/atualização/DLC
-  serve.py     servidor HTTP para o Home server do DBI
-  settings.py  guarda IP, portas e pastas
-  updater.py   atualização automática pelo GitHub Releases
-packaging/     entrada usada para gerar o .exe
-tests/         testes com pytest
-```
+A consulta é anônima, sem token dentro do app. Por isso **só funciona com o repositório público**: com ele privado, o GitHub responde que não achou nada e o Cartucho só anota isso no log.
 
-## Ideias para depois
+### Lançar uma versão nova
+
+Mude a versão em `src/cartucho/__init__.py` e no `pyproject.toml` e faça o commit. Depois, na aba **Actions**, abra **app-windows**, clique em **Run workflow** e marque **publicar**. O GitHub Actions gera o .exe, calcula o SHA-256, cria a tag `v<versão>` e publica o Release. Criar a tag na mão (`git tag v0.4.0` e `git push origin v0.4.0`) faz a mesma coisa.
+
+---
+
+## Próximos passos
 
 - Retomar um envio interrompido do ponto onde parou (comando REST do FTP).
 - Achar o Switch na rede sozinho, sem digitar o IP.
 
+---
+
 ## Licença
 
 MIT. Veja [LICENSE](LICENSE).
+
+---
+
+<p align="center">
+  Mantido por <a href="https://github.com/brendonpereiradev">Brendon Pereira de Souza</a>
+</p>

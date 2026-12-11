@@ -1,0 +1,175 @@
+import socket
+import urllib.request
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pytestqt")
+
+from cartucho import settings  # noqa: E402
+from cartucho.gui import MainWindow, create_app  # noqa: E402
+from cartucho.install import FAILED, SENT, SKIPPED  # noqa: E402
+
+
+@pytest.fixture
+def window(qtbot, tmp_path):
+    create_app([])
+    win = MainWindow(config_path=tmp_path / "config.json")
+    win.install_page.state_path = tmp_path / "instalados.json"
+    qtbot.addWidget(win)
+    win.show()
+    return win
+
+
+def make_games(folder):
+    folder.mkdir()
+    names = {
+        "Jogo A [0100AAAA00001001][v0].nsp": 30,
+        "Jogo A [0100AAAA00000800][v65536].nsp": 20,
+        "Jogo A [0100AAAA00000000][v0].nsp": 100,
+        "Jogo B [0100BBBB00000000][v0].nsz": 50,
+    }
+    for name, size in names.items():
+        (folder / name).write_bytes(b"x" * size)
+    (folder / "leia-me.txt").write_text("ignorado")
+    return folder
+
+
+def child_rows(tree):
+    rows = []
+    for i in range(tree.topLevelItemCount()):
+        game = tree.topLevelItem(i)
+        rows.append((game.text(0), [(game.child(j).text(1), game.child(j).text(3)) for j in range(game.childCount())]))
+    return rows
+
+
+def test_previa_agrupa_por_jogo_na_ordem_certa(window, tmp_path):
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    assert child_rows(page.tree) == [
+        ("Jogo A", [("base", "na fila"), ("atualização", "na fila"), ("DLC", "na fila")]),
+        ("Jogo B", [("base", "na fila")]),
+    ]
+    assert "2 jogos" in page.summary.text() and "4 para instalar" in page.summary.text()
+    assert page.btn_install.isEnabled()
+
+
+def test_sem_ip_avisa(window, tmp_path):
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    window.host_edit.setText("")
+    page.btn_install.click()
+    assert not page.banner.isHidden()
+    assert "IP" in page.banner.text()
+    assert not page.running
+
+
+def test_instala_tudo_no_switch_falso(window, qtbot, tmp_path, fake_switch):
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    window.host_edit.setText(fake_switch.host)
+    page.port.setValue(fake_switch.port)
+    page.wait.setValue(0)
+
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=15000)
+
+    assert sorted(p.name for p in fake_switch.root.iterdir()) == sorted(
+        p.name for p in (tmp_path / "jogos").glob("*.ns*")
+    )
+    assert all(status == SENT for _, rows in child_rows(page.tree) for _, status in rows)
+    assert "Pronto" in page.banner.text()
+    assert page.progress.value() == 1000
+
+    # Lembra o que foi instalado e pula na próxima vez.
+    page.refresh_tree()
+    assert all(status == SKIPPED for _, rows in child_rows(page.tree) for _, status in rows)
+    assert not page.btn_install.isEnabled()
+
+    # E a configuração (IP) ficou salva.
+    assert settings.load(window.config_path)["host"] == fake_switch.host
+
+
+def test_falha_mostra_tentar_de_novo(window, qtbot, tmp_path, fake_switch):
+    page = window.install_page
+    jogo = tmp_path / "Jogo [0100AAAA00000000].nsp"
+    jogo.write_bytes(b"x")
+    page.add_paths([str(jogo)])
+    window.host_edit.setText("127.0.0.1")
+    page.port.setValue(1)  # ninguém escutando
+    page.wait.setValue(0)
+    page.retries.setValue(1)
+
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=15000)
+    assert child_rows(page.tree)[0][1][0][1] == FAILED
+    assert not page.btn_retry.isHidden()
+
+    # Agora o "Switch" aparece e a nova tentativa funciona.
+    window.host_edit.setText(fake_switch.host)
+    page.port.setValue(fake_switch.port)
+    page.btn_retry.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=15000)
+    assert child_rows(page.tree)[0][1][0][1] == SENT
+    assert (fake_switch.root / jogo.name).exists()
+
+
+def test_remover_jogo_inteiro(window, tmp_path):
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    page.tree.topLevelItem(0).setSelected(True)
+    page.btn_remove.click()
+    assert [title for title, _ in child_rows(page.tree)] == ["Jogo B"]
+
+
+def test_tela_de_arquivos_envia_e_lista(window, qtbot, tmp_path, fake_switch):
+    page = window.files_page
+    window.host_edit.setText(fake_switch.host)
+    page.port.setValue(fake_switch.port)
+    page.path.setText("/switch/app")
+    arquivo = tmp_path / "app.nro"
+    arquivo.write_bytes(b"homebrew")
+    page.add_paths([str(arquivo)])
+    assert page.btn_send.isEnabled()
+
+    page.btn_send.click()
+    qtbot.waitUntil(lambda: not page.busy, timeout=10000)
+    assert (fake_switch.root / "switch" / "app" / "app.nro").read_bytes() == b"homebrew"
+    assert page.remote_list.count() == 1
+    assert window.pill.text() == "Conectado"
+
+    page.make_folder("saves")
+    qtbot.waitUntil(lambda: not page.busy, timeout=10000)
+    assert (fake_switch.root / "switch" / "app" / "saves").is_dir()
+
+
+def test_testar_conexao(window, qtbot, fake_switch):
+    window.host_edit.setText(fake_switch.host)
+    window.files_page.port.setValue(1)
+    window.install_page.port.setValue(fake_switch.port)
+    window.btn_test.click()
+    qtbot.waitUntil(lambda: window.btn_test.isEnabled(), timeout=10000)
+    assert window.pill.text() == "DBI pronto"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_home_server_liga_e_desliga(window, tmp_path):
+    page = window.server_page
+    (tmp_path / "Jogo.nsp").write_bytes(b"x")
+    port = free_port()
+    page.folder.setText(str(tmp_path))
+    page.port.setValue(port)
+    page.toggle.click()
+    try:
+        assert page.pill.text().startswith("Ligado")
+        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
+        assert "Jogo.nsp" in html
+        assert page.line.text().endswith(f":{port}/")
+    finally:
+        page.toggle.click()
+    assert page.pill.text() == "Desligado"

@@ -4,25 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cartucho"
-version = "0.1.0"
+version = "0.2.0"
 description = "Envia arquivos do PC para o Nintendo Switch por FTP na rede local, com fila de instalação pelo DBI"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Brendon Pereira de Souza" }]
 requires-python = ">=3.10"
-dependencies = []
-keywords = ["nintendo-switch", "ftp", "dbi", "homebrew", "cli"]
+dependencies = ["PySide6-Essentials>=6.6"]
+keywords = ["nintendo-switch", "ftp", "dbi", "homebrew", "pyside6"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Environment :: Console",
+    "Environment :: X11 Applications :: Qt",
     "Topic :: System :: Networking",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pyftpdlib>=1.5"]
+dev = ["pytest>=7", "pytest-qt>=4.4", "pyftpdlib>=1.5"]
 
-[project.scripts]
-cartucho = "cartucho.cli:main"
+[project.gui-scripts]
+cartucho = "cartucho.gui:main"
 
 [project.urls]
 Repository = "https://github.com/brendonpereiradev/cartucho"

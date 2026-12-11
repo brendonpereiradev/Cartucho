@@ -171,6 +171,7 @@ class InstallReport:
     installed: list[Path] = field(default_factory=list)
     skipped: list[Path] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
+    stopped: bool = False
 
     @property
     def ok(self) -> bool:
@@ -184,13 +185,19 @@ def wait_for_switch(
     interval: float = 15,
     on_wait: Optional[Callable[[], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
-) -> None:
-    """Espera o servidor do DBI aparecer na rede, por até ``max_wait`` segundos."""
+    should_stop: Callable[[], bool] = lambda: False,
+) -> bool:
+    """Espera o servidor do DBI aparecer na rede, por até ``max_wait`` segundos.
+
+    Devolve False se ``should_stop`` pedir para parar antes.
+    """
     deadline = time.monotonic() + max_wait
     while True:
+        if should_stop():
+            return False
         try:
             with SwitchFTP(host, port=port, timeout=10):
-                return
+                return True
         except CartuchoError:
             if time.monotonic() >= deadline:
                 raise CartuchoError(
@@ -200,6 +207,80 @@ def wait_for_switch(
             if on_wait:
                 on_wait()
             sleep(interval)
+
+
+def game_title(path: Path) -> str:
+    """Nome do jogo a partir do nome do arquivo, sem as tags entre colchetes."""
+    name = path.stem.replace("_", " ")
+    for mark in ("[", "("):
+        if mark in name:
+            name = name.split(mark, 1)[0]
+    name = _UPDATE_WORDS.sub("", name)
+    name = _DLC_WORDS.sub("", name)
+    name = re.sub(r"\s+", " ", name).strip(" -.")
+    return name or path.stem
+
+
+@dataclass
+class GameGroup:
+    """Arquivos de um mesmo jogo, já na ordem base, atualização, DLC."""
+
+    title: str
+    items: list[QueueItem]
+
+
+def group_queue(files: list[Path]) -> list[GameGroup]:
+    """Agrupa a fila (já ordenada por ``order_queue``) por jogo."""
+    groups: list[GameGroup] = []
+    index: dict[object, GameGroup] = {}
+    for file in files:
+        item = classify(file)
+        key = ("id", item.base_id) if item.base_id is not None else ("pasta", str(file.parent))
+        group = index.get(key)
+        if group is None:
+            group = GameGroup(title=game_title(file), items=[])
+            index[key] = group
+            groups.append(group)
+        if item.kind == BASE and all(i.kind != BASE for i in group.items):
+            group.title = game_title(file)
+        group.items.append(item)
+    return groups
+
+
+# Situações de cada arquivo na fila (mostradas na janela).
+PENDING, SENDING, RETRYING, SENT, SKIPPED, FAILED, STOPPED = (
+    "na fila",
+    "enviando",
+    "tentando de novo",
+    "enviado",
+    "já instalado",
+    "falhou",
+    "parado",
+)
+
+
+@dataclass
+class PreviewRow:
+    """Uma linha da prévia da fila."""
+
+    position: int
+    item: QueueItem
+    size: int
+    already_installed: bool
+
+
+def preview_queue(files: list[Path], state: Optional[InstallState] = None) -> list[PreviewRow]:
+    """Mostra como a fila vai ficar, sem enviar nada."""
+    state = state or InstallState(None)
+    return [
+        PreviewRow(
+            position=index,
+            item=classify(file),
+            size=file.stat().st_size,
+            already_installed=state.is_done(file),
+        )
+        for index, file in enumerate(files, start=1)
+    ]
 
 
 def install_queue(
@@ -214,6 +295,8 @@ def install_queue(
     user: str = "anonymous",
     password: str = "",
     progress_factory: Optional[Callable[[int, int, Path], Optional[ProgressCallback]]] = None,
+    on_status: Optional[Callable[[int, Path, str], None]] = None,
+    should_stop: Callable[[], bool] = lambda: False,
     log: Callable[[str], None] = print,
     sleep: Callable[[float], None] = time.sleep,
 ) -> InstallReport:
@@ -221,19 +304,33 @@ def install_queue(
 
     Abre uma conexão nova por arquivo: se o Switch cair no meio de um jogo,
     os seguintes não são afetados e o jogo que falhou é tentado de novo.
+    ``should_stop`` é consultado entre um arquivo e outro, para o botão Parar.
     """
     state = state or InstallState(None)
     report = InstallReport()
     total = len(files)
 
+    def status(index: int, file: Path, text: str) -> None:
+        if on_status:
+            on_status(index, file, text)
+
     for index, file in enumerate(files, start=1):
+        if should_stop():
+            for rest_index in range(index, total + 1):
+                status(rest_index, files[rest_index - 1], STOPPED)
+            report.stopped = True
+            log("Fila parada.")
+            break
+
         if state.is_done(file):
             log(f"[{index}/{total}] {file.name}: já instalado antes, pulando.")
             report.skipped.append(file)
+            status(index, file, SKIPPED)
             continue
 
         last_error = ""
         for attempt in range(1, retries + 1):
+            status(index, file, SENDING if attempt == 1 else RETRYING)
             progress = progress_factory(index, total, file) if progress_factory else None
             try:
                 with SwitchFTP(
@@ -251,10 +348,12 @@ def install_queue(
                 continue
             state.mark_done(file)
             report.installed.append(file)
+            status(index, file, SENT)
             log(f"[{index}/{total}] {file.name}: enviado para instalação.")
             break
         else:
             report.failed.append((file, last_error))
-            log(f"[{index}/{total}] {file.name}: desisti depois de {retries} tentativas.")
+            status(index, file, FAILED)
+            log(f"[{index}/{total}] {file.name}: desisti depois de {retries} tentativas. {last_error}")
 
     return report

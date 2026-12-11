@@ -1,6 +1,10 @@
 """Servidor FTP falso (pyftpdlib) para testar o Cartucho sem um Switch."""
 
+import os
 import threading
+
+# A janela roda sem tela nos testes (CI e servidores).
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 

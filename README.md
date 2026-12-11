@@ -1,20 +1,27 @@
 # Cartucho
 
-Cliente em Python para mandar arquivos do PC para o Nintendo Switch pela rede local, usando FTP. Ele também tem uma fila de instalação que usa o FTP do DBI, pensada para deixar rodando de madrugada sem ninguém mexendo.
+App com janela para mandar e instalar arquivos no Nintendo Switch pela rede local. Você arrasta os jogos, o Cartucho organiza a fila por jogo (base, atualização, DLC) e manda tudo para o DBI instalar, um por um. Dá para deixar rodando de madrugada.
+
+![Tela de instalação do Cartucho](docs/tela-instalar.png)
 
 O Cartucho só transfere arquivos que você já tem no seu computador (seus dumps, saves, homebrew, mods). Ele não baixa, não indica e não distribui jogos.
 
-## O que ele faz
+## O que tem na janela
 
-- `put`: envia um ou vários arquivos (ou pastas inteiras) para o cartão SD, com barra de progresso.
-- `ls`, `mkdir`, `rm`: lista, cria pastas e apaga arquivos no Switch.
-- `install`: manda uma fila de NSP/NSZ/XCI/XCZ para a porta de instalação do DBI, um por vez, tentando de novo se a conexão cair e lembrando o que já foi instalado.
-- `serve`: serve uma pasta do PC por HTTP para o modo "Home server" do DBI.
-- `gui`: uma janela simples (Tkinter) para escolher arquivos e enviar.
+- **Instalar jogos**: arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Tentar de novo as falhas".
+- **Arquivos no SD**: navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000).
+- **Home server**: liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`.
+- **Seu Switch** (barra da esquerda): o IP fica salvo e o botão Testar diz se o FTP e o DBI estão respondendo.
 
-Não precisa de nenhuma biblioteca fora a padrão do Python.
+A interface é feita com [PySide6](https://doc.qt.io/qtforpython-6/) (Qt), com tema escuro.
 
 ## Instalação
+
+### Windows (arquivo .exe)
+
+O repositório tem uma automação no GitHub Actions que gera o `Cartucho.exe`. Na aba **Actions**, abra **app-windows**, clique em **Run workflow** e, quando terminar, baixe o artefato **Cartucho-windows**. É só dar dois cliques no `Cartucho.exe`.
+
+### Rodando pelo código (Windows, Linux ou macOS)
 
 Precisa de Python 3.10 ou mais novo.
 
@@ -23,74 +30,39 @@ git clone https://github.com/brendonpereiradev/cartucho.git
 cd cartucho
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install -e .
+pip install .
 ```
 
-Depois disso o comando `cartucho` fica disponível. Também dá para rodar com `python -m cartucho`.
-
-Para não digitar o IP toda hora:
-
-```bash
-# Linux/macOS
-export CARTUCHO_HOST=192.168.0.50
-# Windows (PowerShell)
-$env:CARTUCHO_HOST = "192.168.0.50"
-```
+Depois disso, para abrir a janela: `cartucho` (ou `python -m cartucho`).
 
 ## No Switch
 
-Funciona com qualquer servidor FTP homebrew. Os que eu uso:
+Funciona com servidores FTP homebrew:
 
-- **ftpd ou sys-ftpd**: acesso ao cartão SD, normalmente na porta 5000.
 - **DBI**: no menu principal, "Run FTP server". Segundo a [documentação do DBI](https://github.com/rashevskyv/dbi), a porta 5000 dá acesso aos arquivos do SD e a porta 6000 instala os arquivos recebidos.
+- **ftpd ou sys-ftpd**: acesso ao cartão SD, normalmente na porta 5000 (só para a tela Arquivos no SD).
 
-O IP do Switch aparece na tela do ftpd ou do DBI, ou em Configurações > Internet.
+O IP do Switch aparece na tela do DBI ou do ftpd, ou em Configurações > Internet.
 
-## Usando
+## Instalar de madrugada
 
-```bash
-# testar a conexão
-cartucho --host 192.168.0.50 info
+1. Abra o Cartucho e coloque o IP do Switch na barra da esquerda.
+2. Arraste a pasta com os jogos para a tela **Instalar jogos** e confira a prévia.
+3. Clique em **Instalar tudo**.
+4. No Switch, abra o DBI e escolha **Run FTP server**.
 
-# ver o que tem no SD
-cartucho --host 192.168.0.50 ls /switch
+Com a opção "Esperar o DBI ligar" (padrão 30 min), dá para clicar em Instalar tudo antes de abrir o DBI: o Cartucho fica esperando o Switch aparecer na rede.
 
-# mandar homebrew e uma pasta de mods
-cartucho --host 192.168.0.50 put app.nro --dest /switch/app
-cartucho --host 192.168.0.50 put ./MeuMod --dest /atmosphere/contents
-```
+Durante a fila:
 
-A porta padrão é 5000. Se o seu servidor usa outra, passe `--port`. Se ele pede usuário e senha, use `--user` e a variável `CARTUCHO_PASSWORD`.
-
-## Instalar de madrugada com o DBI
-
-A ideia: deixar o PC mandando a fila e o DBI instalando cada jogo assim que recebe.
-
-1. No Switch, abra o DBI e escolha **Run FTP server**. Esse é o único toque no Switch.
-2. No PC, rode:
-
-```bash
-cartucho --host 192.168.0.50 install ~/MeusDumps --wait 30
-```
-
-O que acontece:
-
-- Ele procura NSP, NSZ, XCI e XCZ dentro da pasta (inclusive subpastas) e manda todos.
-- Cada jogo vai na ordem **base, atualização, DLC** (veja abaixo como ele descobre isso).
-- Com `--wait 30`, ele espera até 30 minutos o DBI aparecer na rede antes de começar. Dá para rodar o comando primeiro e abrir o DBI depois.
-- Cada arquivo vai para a porta 6000 numa conexão própria. Se cair, ele espera e tenta de novo (`--retries`, padrão 3).
-- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. Se o PC desligar no meio, é só rodar de novo que ele pula o que já terminou. Use `--again` para ignorar essa lista.
-- No fim aparece um resumo com o que foi enviado, pulado e o que deu erro.
-
-Para conferir a fila e a ordem sem enviar nada:
-
-```bash
-cartucho install ~/MeusDumps --dry-run
-```
+- Cada arquivo vai numa conexão própria. Se cair, ele espera e tenta de novo (padrão 3 tentativas).
+- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. Com "Pular o que já foi instalado" marcado, se o PC desligar no meio, é só montar a fila de novo que ele pula o que terminou.
+- O botão **Parar** termina o arquivo atual e para a fila.
+- No fim aparece um aviso verde (tudo certo) ou vermelho (com erro), e a janela pisca na barra de tarefas.
 
 ### Jogo base, atualização e DLC
 
-Um jogo muitas vezes vem em vários arquivos. Pode jogar tudo na mesma pasta que o Cartucho organiza a fila assim: primeiro o jogo base, depois a atualização, depois as DLCs (DLC 1, 2, 3...), e só então passa para o próximo jogo.
+Um jogo muitas vezes vem em vários arquivos. Pode jogar tudo junto que o Cartucho manda primeiro o jogo base, depois a atualização, depois as DLCs (DLC 1, 2, 3...), e só então passa para o próximo jogo.
 
 Para saber o que é cada arquivo, ele lê o title ID que costuma vir no nome, tipo `Jogo [0100AAAA00000000][v0].nsp`:
 
@@ -100,46 +72,25 @@ Para saber o que é cada arquivo, ele lê o title ID que costuma vir no nome, ti
 | `...800` | atualização do mesmo jogo |
 | outro (o ID base + `0x1000` + número da DLC) | DLC |
 
-Se o nome não tiver title ID, ele procura palavras como `UPD`, `Update` ou `DLC` no nome, e o resto conta como jogo base. Nesse caso, arquivos da mesma pasta ficam juntos. O `--dry-run` mostra como cada arquivo foi entendido, então dá para conferir antes de deixar rodando.
+Se o nome não tiver title ID, ele procura palavras como `UPD`, `Update` ou `DLC` no nome, e o resto conta como jogo base. Nesse caso, arquivos da mesma pasta ficam juntos. A coluna "Tipo" da prévia mostra como cada arquivo foi entendido.
 
 ### O que ainda depende de você
 
-Eu não quero prometer que é 100% automático, então fica registrado:
+Não é 100% sem toque, então fica registrado:
 
 - **Abrir o DBI e ligar o FTP** precisa ser feito no Switch. O Cartucho não consegue abrir o DBI sozinho.
-- **O Switch não pode entrar em suspensão** durante a fila. Deixe ele no carregador ou no dock e confira a suspensão automática em Configurações. No `dbi.config`, a opção `TurnOffScreen=true` da seção `[FTP]` apaga a tela enquanto o FTP roda.
+- **O Switch não pode entrar em suspensão** durante a fila. Deixe no carregador ou no dock e confira a suspensão automática em Configurações. No `dbi.config`, a opção `TurnOffScreen=true` da seção `[FTP]` apaga a tela enquanto o FTP roda.
 - **Espaço livre**: arquivos NSZ e XCZ são comprimidos e ocupam mais espaço depois de instalados.
 - **Destino SD ou memória interna** e outras opções de instalação são as do DBI. A documentação do DBI não detalha como escolher isso pela porta 6000, então confira no próprio DBI.
-- Eu testei o Cartucho com um servidor FTP falso no PC (veja os testes). O comportamento da porta 6000 vem da documentação do DBI. Vale testar com um arquivo pequeno antes de deixar uma fila grande rodando.
+- O Cartucho foi testado com um servidor FTP falso no PC (veja os testes), não com um Switch de verdade. O comportamento da porta 6000 vem da documentação do DBI. Vale testar com um arquivo pequeno antes de deixar uma fila grande rodando.
 
-### Alternativa: modo Home server do DBI
+## Home server (alternativa)
 
-O DBI também instala a partir de um servidor HTTP no PC. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático.
-
-```bash
-cartucho serve ~/MeusDumps
-```
-
-Ele mostra a linha para colocar no `dbi.config`, algo como:
-
-```ini
-[Network sources]
-Cartucho=ApacheHTTP|http://192.168.0.10:8000/
-```
-
-Depois é só abrir o DBI, escolher **Home server** e selecionar os arquivos. Esse servidor não tem senha, então use só na sua rede de casa.
-
-## Interface gráfica
-
-```bash
-cartucho gui
-```
-
-Preencha o IP, a porta e a pasta de destino, adicione arquivos ou pastas e clique em **Enviar**. No Linux pode ser preciso instalar o pacote `python3-tk`.
+Na tela **Home server**, escolha a pasta e clique em **Ligar servidor**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.
 
 ## Cartão SD em FAT32
 
-Se o SD estiver em FAT32, nenhum arquivo maior que 4 GB cabe nele como um arquivo só. Isso vale para o `put`.
+Se o SD estiver em FAT32, nenhum arquivo maior que 4 GB cabe nele como um arquivo só. Isso vale para a tela Arquivos no SD.
 
 ## Desenvolvimento
 
@@ -148,26 +99,24 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Os testes sobem um servidor FTP falso com o [pyftpdlib](https://github.com/giampaolo/pyftpdlib), então rodam sem Switch. O GitHub Actions roda os testes em cada push.
-
-Estrutura:
+Os testes sobem um servidor FTP falso com o [pyftpdlib](https://github.com/giampaolo/pyftpdlib) e abrem a janela sem tela (`QT_QPA_PLATFORM=offscreen`), clicando nos botões com o pytest-qt. O GitHub Actions roda os testes em cada push.
 
 ```
 src/cartucho/
+  gui.py       janela (PySide6)
+  icons.py     ícones em SVG
   client.py    conexão FTP, listar, criar pasta, enviar
-  install.py   fila de instalação pela porta 6000 do DBI
+  install.py   fila de instalação, ordem base/atualização/DLC
   serve.py     servidor HTTP para o Home server do DBI
-  progress.py  barra de progresso do terminal
-  cli.py       linha de comando
-  gui.py       interface Tkinter
+  settings.py  guarda IP, portas e pastas
+packaging/     entrada usada para gerar o .exe
 tests/         testes com pytest
 ```
 
 ## Ideias para depois
 
 - Retomar um envio interrompido do ponto onde parou (comando REST do FTP).
-- Botão de instalação pelo DBI na interface gráfica.
-- Um módulo no Switch que abra o DBI e ligue o FTP sozinho, para tirar o último toque manual.
+- Achar o Switch na rede sozinho, sem digitar o IP.
 
 ## Licença
 

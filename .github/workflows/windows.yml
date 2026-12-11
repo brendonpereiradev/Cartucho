@@ -1,0 +1,23 @@
+name: app-windows
+
+# Gera o Cartucho.exe (um arquivo só, abre com dois cliques).
+# Roda quando você cria uma tag v* ou pelo botão "Run workflow" na aba Actions.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install . pyinstaller
+      - run: pyinstaller --noconfirm --onefile --windowed --name Cartucho packaging/cartucho_app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cartucho-windows
+          path: dist/Cartucho.exe

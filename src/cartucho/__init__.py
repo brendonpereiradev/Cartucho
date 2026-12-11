@@ -1,7 +1,3 @@
-"""Cartucho: envia arquivos do PC para o Nintendo Switch por FTP."""
+"""Cartucho: envia e instala arquivos no Nintendo Switch pela rede, com uma janela."""
 
-__version__ = "0.1.0"
-
-from .client import CartuchoError, RemoteEntry, SwitchFTP  # noqa: E402
-
-__all__ = ["CartuchoError", "RemoteEntry", "SwitchFTP", "__version__"]
+__version__ = "0.2.0"

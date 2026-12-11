@@ -9,7 +9,7 @@ description = "Envia arquivos do PC para o Nintendo Switch por FTP na rede local
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Brendon Pereira de Souza" }]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
 keywords = ["nintendo-switch", "ftp", "dbi", "homebrew", "cli"]
 classifiers = [

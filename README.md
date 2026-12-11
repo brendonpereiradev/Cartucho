@@ -16,7 +16,7 @@ Não precisa de nenhuma biblioteca fora a padrão do Python.
 
 ## Instalação
 
-Precisa de Python 3.9 ou mais novo.
+Precisa de Python 3.10 ou mais novo.
 
 ```bash
 git clone https://github.com/brendonpereiradev/cartucho.git

@@ -114,7 +114,8 @@ Durante a fila:
 - A fila que falta fica em `~/.cartucho/fila.json`. Se o Cartucho fechar ou o PC desligar no meio, na próxima vez aparece **Continuar a fila**.
 - Se o IP do Switch mudou, o Cartucho procura o DBI nos outros endereços da rede de casa e segue com o IP novo.
 - Cada envio vai para a tela **Histórico** e para `~/.cartucho/historico.jsonl` (uma linha por arquivo).
-- O botão **Parar** termina o arquivo atual e para a fila.
+- O botão **Parar** corta na hora o arquivo que está indo e para a fila. O DBI não guarda o arquivo pela metade, então esse jogo vai inteiro de novo na próxima vez (ele aparece como parado e o botão de tentar de novo manda ele e o resto).
+- Dá para **adicionar e remover jogos com a fila rodando**: o que entra vai para o fim da ordem e o que sai não é enviado. Só o arquivo que está indo naquela hora não sai da fila (para ele, use Parar).
 - No fim aparece um aviso verde (tudo certo) ou vermelho (com erro), e a janela pisca na barra de tarefas.
 
 ### Jogo base, atualização e DLC

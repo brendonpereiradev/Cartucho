@@ -9,6 +9,8 @@ from __future__ import annotations
 import ftplib
 import os
 import posixpath
+import socket
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -25,6 +27,24 @@ ProgressCallback = Callable[[int, int], None]
 
 class CartuchoError(Exception):
     """Erro amigável mostrado para o usuário."""
+
+
+class StoppedError(CartuchoError):
+    """O envio foi interrompido pelo botão Parar."""
+
+
+def _shut(sock: Optional[socket.socket]) -> None:
+    """Derruba um socket na hora, mesmo que outra thread esteja presa nele."""
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
 
 
 @dataclass
@@ -191,8 +211,15 @@ class SwitchFTP:
         remote_dir: str = "/",
         progress: Optional[ProgressCallback] = None,
         remote_name: Optional[str] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
     ) -> str:
-        """Envia um arquivo para ``remote_dir`` e devolve o caminho remoto."""
+        """Envia um arquivo para ``remote_dir`` e devolve o caminho remoto.
+
+        Com ``should_stop``, o envio é cortado na hora em que ele pedir para
+        parar: as conexões são derrubadas e sobe um ``StoppedError``. Uma
+        thread vigia o pedido, então funciona mesmo com o envio travado
+        esperando o Switch.
+        """
         local = Path(local_path)
         if not local.is_file():
             raise CartuchoError(f"Arquivo não encontrado: {local}")
@@ -202,23 +229,65 @@ class SwitchFTP:
         remote_path = posixpath.join(remote_dir, remote_name or local.name)
         total = local.stat().st_size
         sent = 0
+        ftp = self.ftp
+        stopped = threading.Event()
+        finished = threading.Event()
+        data: list[Optional[socket.socket]] = [None]
 
-        def on_block(block: bytes) -> None:
-            nonlocal sent
-            sent += len(block)
-            if progress:
-                progress(sent, total)
+        def watch() -> None:
+            while not finished.wait(0.2):
+                if should_stop and should_stop():
+                    stopped.set()
+                    _shut(data[0])
+                    _shut(ftp.sock)
+                    return
+
+        watcher = None
+        if should_stop:
+            watcher = threading.Thread(target=watch, daemon=True, name="cartucho-parar")
+            watcher.start()
 
         if progress:
             progress(0, total)
         try:
             with local.open("rb") as fh:
-                self.ftp.storbinary(
-                    f"STOR {remote_path}", fh, blocksize=BLOCK_SIZE, callback=on_block
-                )
-        except (OSError, ftplib.Error) as exc:
-            raise CartuchoError(f"Falha ao enviar {local.name}: {exc}") from exc
+                ftp.voidcmd("TYPE I")
+                with ftp.transfercmd(f"STOR {remote_path}") as conn:
+                    data[0] = conn
+                    while True:
+                        if stopped.is_set():
+                            break
+                        block = fh.read(BLOCK_SIZE)
+                        if not block:
+                            break
+                        conn.sendall(block)
+                        sent += len(block)
+                        if progress:
+                            progress(sent, total)
+                if not stopped.is_set():
+                    ftp.voidresp()
+        except (OSError, EOFError, ftplib.Error) as exc:
+            if not stopped.is_set():
+                raise CartuchoError(f"Falha ao enviar {local.name}: {exc}") from exc
+        finally:
+            finished.set()
+            if watcher:
+                watcher.join(1)
+        if stopped.is_set():
+            self.abort()
+            raise StoppedError(f"Envio de {local.name} parado.")
         return remote_path
+
+    def abort(self) -> None:
+        """Fecha a conexão sem esperar resposta do servidor."""
+        if self._ftp is None:
+            return
+        _shut(self._ftp.sock)
+        try:
+            self._ftp.close()
+        except Exception:
+            pass
+        self._ftp = None
 
     def upload_many(
         self,

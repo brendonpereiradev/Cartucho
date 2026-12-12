@@ -1,4 +1,5 @@
 import socket
+import time
 import urllib.request
 
 import pytest
@@ -8,11 +9,15 @@ pytest.importorskip("pytestqt")
 
 from cartucho import settings  # noqa: E402
 from cartucho.gui import MainWindow, create_app  # noqa: E402
-from cartucho.install import FAILED, SENT, SKIPPED  # noqa: E402
+from cartucho.install import FAILED, SENDING, SENT, SKIPPED, STOPPED  # noqa: E402
 
 
 @pytest.fixture
-def window(qtbot, tmp_path):
+def window(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    # Se um teste falhar com a fila rodando, fechar não pode travar num diálogo.
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.Yes)
     create_app([])
     win = MainWindow(config_path=tmp_path / "config.json")
     win.install_page.state_path = tmp_path / "instalados.json"
@@ -254,3 +259,61 @@ def test_fila_que_parou_aparece_ao_abrir(window, qtbot, tmp_path):
     again.install_page.btn_discard.click()
     assert again.install_page.resume_bar.isHidden()
     assert again.install_page.saved_queue.load() == []
+
+
+def test_parar_libera_a_janela(window, qtbot, tmp_path, slow_switch):
+    from tests.test_parar_e_fila_viva import big_file
+
+    page = window.install_page
+    big_file(tmp_path / "jogos", "Grande [0100AAAA00000000].nsp")
+    page.add_paths([str(tmp_path / "jogos")])
+    window.host_edit.setText(slow_switch.host)
+    page.port.setValue(slow_switch.port)
+    page.wait.setValue(0)
+
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: SENDING in child_rows(page.tree)[0][1][0][1], timeout=10000)
+    assert page.btn_stop.isEnabled()
+    started = time.monotonic()
+    page.btn_stop.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=5000)
+    assert time.monotonic() - started < 5
+    assert child_rows(page.tree)[0][1][0][1] == STOPPED
+    assert page.btn_add.isEnabled() and page.btn_retry.isEnabled() and not page.btn_retry.isHidden()
+    assert "parada" in page.banner.text()
+
+
+def test_mexer_na_fila_durante_o_envio(window, qtbot, tmp_path, slow_switch):
+    from tests.test_parar_e_fila_viva import big_file
+
+    page = window.install_page
+    pasta = tmp_path / "jogos"
+    big_file(pasta, "Grande [0100AAAA00000000].nsp")
+    big_file(pasta, "Outro [0100BBBB00000000].nsp", 10)
+    page.add_paths([str(pasta)])
+    window.host_edit.setText(slow_switch.host)
+    page.port.setValue(slow_switch.port)
+    page.wait.setValue(0)
+
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: SENDING in child_rows(page.tree)[0][1][0][1], timeout=10000)
+    assert page.btn_add.isEnabled() and page.btn_remove.isEnabled() and page.btn_clear.isEnabled()
+
+    # Adiciona um jogo novo e tira o "Outro" com a fila rodando.
+    novo = big_file(tmp_path / "mais", "Novo [0100CCCC00000000].nsp", 10)
+    page.add_paths([str(novo)])
+    assert [t for t, _ in child_rows(page.tree)] == ["Grande", "Outro", "Novo"]
+    assert SENDING in child_rows(page.tree)[0][1][0][1]  # não perdeu a situação
+    page.tree.topLevelItem(1).setSelected(True)
+    page.btn_remove.click()
+    assert [p.name for p in page.live.pending()] == [novo.name]
+
+    # O que está indo não sai da fila.
+    page.tree.clearSelection()
+    page.tree.topLevelItem(0).setSelected(True)
+    page.btn_remove.click()
+    assert [t for t, _ in child_rows(page.tree)] == ["Grande", "Novo"]
+    assert "Parar" in page.banner.text()
+
+    page.btn_stop.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=5000)

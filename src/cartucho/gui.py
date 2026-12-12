@@ -73,6 +73,7 @@ from .install import (
     SKIPPED,
     STOPPED,
     InstallState,
+    LiveQueue,
     SavedQueue,
     find_installables,
     group_queue,
@@ -416,8 +417,8 @@ class SegmentBar(QProgressBar):
 # Ponte entre as threads de trabalho e a janela
 # ----------------------------------------------------------------------
 class Bridge(QObject):
-    install_status = Signal(int, str)  # posição (1..n), situação
-    install_progress = Signal(int, int, int)  # posição, enviados, total
+    install_status = Signal(str, str)  # caminho do arquivo, situação
+    install_progress = Signal(str, int, int)  # caminho do arquivo, enviados, total
     install_log = Signal(str)
     install_done = Signal(object)  # InstallReport ou mensagem de erro
     send_progress = Signal(str, int, int)
@@ -465,10 +466,15 @@ class InstallPage(QWidget):
         self.main = window
         self.bridge = window.bridge
         self.files: list[Path] = []
-        self.rows: dict[int, QTreeWidgetItem] = {}  # posição na fila -> linha
-        self.sizes: dict[int, int] = {}
+        self.rows: dict[str, QTreeWidgetItem] = {}  # caminho do arquivo -> linha
+        self.sizes: dict[str, int] = {}
+        # Situação de cada arquivo na fila que está rodando, para a lista
+        # não perder o "Enviado" quando você mexe nela no meio do envio.
+        self.run_status: dict[str, str] = {}
+        self.live: Optional[LiveQueue] = None
         self.done_bytes = 0
         self.total_bytes = 0
+        self.current_sent = 0
         self.running = False
         self.stop_flag = threading.Event()
         self.state_path = DEFAULT_STATE_FILE
@@ -710,8 +716,6 @@ class InstallPage(QWidget):
             self.add_paths([name])
 
     def add_paths(self, paths: list) -> None:
-        if self.running:
-            return
         try:
             new = find_installables(paths)
         except CartuchoError as exc:
@@ -722,12 +726,12 @@ class InstallPage(QWidget):
             return
         # find_installables tira repetidos e ordena base, atualização, DLC.
         self.files = find_installables(list(self.files) + new)
-        self.hide_banner()
+        if not self.running:
+            self.hide_banner()
         self.refresh_tree()
+        self.sync_live()
 
     def remove_selected(self) -> None:
-        if self.running:
-            return
         remove: set[Path] = set()
         for item in self.tree.selectedItems():
             path = item.data(0, Qt.UserRole)
@@ -736,15 +740,49 @@ class InstallPage(QWidget):
             else:  # linha do jogo: remove todos os arquivos dele
                 for i in range(item.childCount()):
                     remove.add(Path(item.child(i).data(0, Qt.UserRole)))
-        self.files = [f for f in self.files if f not in remove]
-        self.refresh_tree()
+        self.drop_files(remove)
 
     def clear(self) -> None:
-        if self.running:
-            return
-        self.files = []
-        self.hide_banner()
+        self.drop_files(set(self.files))
+
+    def drop_files(self, remove: set[Path]) -> None:
+        """Tira arquivos da fila. Com a fila rodando, o que está indo fica."""
+        current = self.live.current if self.running and self.live else None
+        if current in remove:
+            remove.discard(current)
+            self.show_banner(
+                f"{current.name} está sendo enviado agora e ficou na fila. Para tirar, use Parar.", "info"
+            )
+        elif not self.running:
+            self.hide_banner()
+        self.files = [f for f in self.files if f not in remove]
         self.refresh_tree()
+        self.sync_live()
+
+    def sync_live(self) -> None:
+        """Passa para a fila que está rodando o que você mudou na lista."""
+        if not self.running or self.live is None:
+            return
+        state = self.state()
+        current = self.live.current
+        pending = [
+            f for f in self.files
+            if f != current
+            and self.run_status.get(str(f), PENDING) == PENDING
+            and not state.is_done(f)
+        ]
+        self.live.set_pending(pending)
+        self.queue = [f for f in self.files if not state.is_done(f)]
+        self.saved_queue.save(self.queue)
+        # A barra de progresso passa a contar o que entrou ou saiu.
+        in_run = [
+            f for f in self.files
+            if f == current or f in pending or self.run_status.get(str(f)) in (SENT, FAILED, SENDING, RETRYING)
+        ]
+        weights = [self.sizes.get(str(f), 0) for f in in_run]
+        self.total_bytes = sum(weights)
+        self.progress.set_segments(weights)
+        self._update_total(self.current_sent)
 
     def state(self) -> InstallState:
         return InstallState(self.state_path if self.skip_installed.isChecked() else None)
@@ -774,7 +812,9 @@ class InstallPage(QWidget):
                 group_size += size
                 done = state.is_done(item.path)
                 status = SKIPPED if done else PENDING
-                if not done:
+                if self.running:
+                    status = self.run_status.get(str(item.path), status)
+                if status == PENDING:
                     pending += 1
                     total += size
                     weights.append(size)
@@ -787,10 +827,10 @@ class InstallPage(QWidget):
                     row.setFont(col, mono_font)
                     row.setForeground(col, brush(MUTED))
                 row.setFont(3, status_font)
-                row.setForeground(3, brush(STATUS_COLORS[status]))
+                row.setForeground(3, brush(STATUS_COLORS.get(status, MUTED)))
                 game.addChild(row)
-                self.rows[position] = row
-                self.sizes[position] = size
+                self.rows[str(item.path)] = row
+                self.sizes[str(item.path)] = size
             count = len(group.items)
             game.setText(1, f"{count} arquivo" + ("s" if count > 1 else ""))
             game.setText(2, human_size(group_size))
@@ -802,6 +842,11 @@ class InstallPage(QWidget):
 
         self.stack.setCurrentWidget(self.tree if self.files else self.empty)
         games = self.tree.topLevelItemCount()
+        if self.running:
+            self.summary.setText(
+                f"{games} jogo{'s' if games != 1 else ''}  ·  {pending} na fila  ·  {human_size(total)}"
+            )
+            return  # botões e barra de progresso seguem com a fila
         if self.files:
             self.summary.setText(
                 f"{games} jogo{'s' if games != 1 else ''}  ·  {pending} para instalar  ·  {human_size(total)}"
@@ -830,18 +875,20 @@ class InstallPage(QWidget):
         self.stop_flag.clear()
         self.set_running_ui(True)
         state = self.state()
+        self.run_status = {}
+        self.current_sent = 0
         self.done_bytes = 0
         sizes = [f.stat().st_size for f in files if not state.is_done(f)]
         self.total_bytes = sum(sizes)
         self.progress.set_segments(sizes)
         self.progress.setValue(0)
         port, wait, retries = self.port.value(), self.wait.value(), self.retries.value()
-        positions = {Path(row.data(0, Qt.UserRole)): pos for pos, row in self.rows.items()}
         self.hide_banner()
         self.resume_bar.hide()
         self.resume_gap.hide()
         self.queue = [f for f in files if not state.is_done(f)]
         self.saved_queue.save(self.queue)
+        self.live = live = LiveQueue(files)
         discover = self.main.discover
 
         def work():
@@ -857,7 +904,7 @@ class InstallPage(QWidget):
                         return
 
                 def progress_factory(_index, _total, file):
-                    pos = positions[file]
+                    pos = str(file)
                     last = [0.0]
 
                     def callback(sent, total):
@@ -869,13 +916,13 @@ class InstallPage(QWidget):
                     return callback
 
                 report = install_queue(
-                    files,
+                    live,
                     host=host,
                     port=port,
                     state=state,
                     retries=retries,
                     progress_factory=progress_factory,
-                    on_status=lambda _i, file, text: self.bridge.install_status.emit(positions[file], text),
+                    on_status=lambda _i, file, text: self.bridge.install_status.emit(str(file), text),
                     should_stop=self.stop_flag.is_set,
                     log=self.bridge.install_log.emit,
                     history=self.history,
@@ -923,7 +970,7 @@ class InstallPage(QWidget):
     def stop(self) -> None:
         self.stop_flag.set()
         self.btn_stop.setEnabled(False)
-        self.progress_label.setText("Parando depois do arquivo atual...")
+        self.progress_label.setText("Parando...")
 
     def failed_files(self) -> list[Path]:
         return [
@@ -942,34 +989,37 @@ class InstallPage(QWidget):
         self.start(failed)
 
     def set_running_ui(self, running: bool) -> None:
-        for widget in (self.btn_add, self.btn_folder, self.btn_remove, self.btn_clear, self.skip_installed,
-                       self.port, self.wait, self.retries, self.btn_install, self.btn_retry):
+        # Adicionar e remover jogos continua liberado durante o envio.
+        for widget in (self.skip_installed, self.port, self.wait, self.retries, self.btn_install, self.btn_retry):
             widget.setEnabled(not running)
         self.btn_stop.setEnabled(running)
-        self.drop.setAcceptDrops(not running)
         self.btn_install.setText("Instalando..." if running else "Instalar tudo")
 
     def _set_status(self, row: QTreeWidgetItem, text: str) -> None:
         row.setText(3, text)
         row.setForeground(3, brush(STATUS_COLORS.get(text, MUTED)))
 
-    def on_status(self, pos: int, text: str) -> None:
-        row = self.rows.get(pos)
+    def on_status(self, path: str, text: str) -> None:
+        if self.running:
+            self.run_status[path] = text
+        if text in (SENT, FAILED):
+            self.done_bytes += self.sizes.get(path, 0)
+            self.current_sent = 0
+            self._update_total(0)
+        row = self.rows.get(path)
         if row is None:
             return
         self._set_status(row, text)
         if text == SENDING:
             self.tree.scrollToItem(row)
-        if text in (SENT, FAILED):
-            self.done_bytes += self.sizes.get(pos, 0)
-            self._update_total(0)
 
-    def on_progress(self, pos: int, sent: int, total: int) -> None:
-        row = self.rows.get(pos)
+    def on_progress(self, path: str, sent: int, total: int) -> None:
+        row = self.rows.get(path)
         if row is None:
             return
         if total and sent < total:
             row.setText(3, f"{SENDING} {sent * 100 // total}%")
+            self.current_sent = sent
             self._update_total(sent)
         self.progress_label.setText(f"{row.text(0)}  ·  {human_size(sent)} de {human_size(total)}")
 
@@ -984,6 +1034,7 @@ class InstallPage(QWidget):
 
     def on_done(self, result) -> None:
         self.running = False
+        self.live = None
         self.set_running_ui(False)
         state = self.state()
         left = [f for f in self.queue if not state.is_done(f)]

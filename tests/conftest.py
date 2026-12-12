@@ -10,7 +10,7 @@ import pytest
 
 pyftpdlib = pytest.importorskip("pyftpdlib")
 from pyftpdlib.authorizers import DummyAuthorizer  # noqa: E402
-from pyftpdlib.handlers import FTPHandler  # noqa: E402
+from pyftpdlib.handlers import FTPHandler, ThrottledDTPHandler  # noqa: E402
 from pyftpdlib.servers import FTPServer  # noqa: E402
 
 
@@ -22,8 +22,7 @@ class FakeSwitch:
         self.host, self.port = server.address
 
 
-@pytest.fixture
-def fake_switch(tmp_path):
+def _start_switch(tmp_path, read_limit=0):
     root = tmp_path / "sd"
     root.mkdir()
 
@@ -35,9 +34,33 @@ def fake_switch(tmp_path):
 
     Handler.authorizer = authorizer
     Handler.passive_ports = range(60000, 60200)
+    if read_limit:
+        class Slow(ThrottledDTPHandler):
+            pass
+
+        Slow.read_limit = read_limit
+        Handler.dtp_handler = Slow
     server = FTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, kwargs={"timeout": 0.2}, daemon=True)
     thread.start()
-    yield FakeSwitch(root, server, thread)
-    server.close_all()
-    thread.join(timeout=5)
+    return FakeSwitch(root, server, thread)
+
+
+def _stop_switch(switch):
+    switch.server.close_all()
+    switch.thread.join(timeout=5)
+
+
+@pytest.fixture
+def fake_switch(tmp_path):
+    switch = _start_switch(tmp_path)
+    yield switch
+    _stop_switch(switch)
+
+
+@pytest.fixture
+def slow_switch(tmp_path):
+    """Um Switch que recebe bem devagar (32 KB/s), como um envio longo."""
+    switch = _start_switch(tmp_path, read_limit=32 * 1024)
+    yield switch
+    _stop_switch(switch)

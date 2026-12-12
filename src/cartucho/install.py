@@ -15,12 +15,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
-from .client import CartuchoError, ProgressCallback, SwitchFTP
+from .client import CartuchoError, ProgressCallback, StoppedError, SwitchFTP
 
 if TYPE_CHECKING:
     from .history import History
@@ -214,6 +215,52 @@ class SavedQueue:
                 pass
 
 
+class LiveQueue:
+    """Fila que pode mudar enquanto a instalação roda.
+
+    A janela troca a lista do que falta com ``set_pending`` quando você
+    adiciona ou remove jogos no meio do envio, e a thread da fila pega o
+    próximo arquivo com ``pop``. O arquivo que está sendo enviado fica em
+    ``current`` e não sai da fila por aqui.
+    """
+
+    def __init__(self, files: Iterable[Path] = ()):
+        self._lock = threading.Lock()
+        self._pending = list(files)
+        self.current: Optional[Path] = None
+
+    def pop(self) -> Optional[Path]:
+        with self._lock:
+            self.current = self._pending.pop(0) if self._pending else None
+            return self.current
+
+    def set_pending(self, files: Iterable[Path]) -> None:
+        with self._lock:
+            self._pending = [f for f in files if f != self.current]
+
+    def pending(self) -> list[Path]:
+        with self._lock:
+            return list(self._pending)
+
+    def finish(self) -> None:
+        with self._lock:
+            self.current = None
+
+
+def stoppable_sleep(should_stop: Callable[[], bool]) -> Callable[[float], None]:
+    """Um sleep que acorda logo quando pedem para parar."""
+
+    def nap(seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while not should_stop():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.2, left))
+
+    return nap
+
+
 @dataclass
 class InstallReport:
     installed: list[Path] = field(default_factory=list)
@@ -232,13 +279,14 @@ def wait_for_switch(
     max_wait: float,
     interval: float = 15,
     on_wait: Optional[Callable[[], None]] = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Optional[Callable[[float], None]] = None,
     should_stop: Callable[[], bool] = lambda: False,
 ) -> bool:
     """Espera o servidor do DBI aparecer na rede, por até ``max_wait`` segundos.
 
     Devolve False se ``should_stop`` pedir para parar antes.
     """
+    sleep = sleep or stoppable_sleep(should_stop)
     deadline = time.monotonic() + max_wait
     while True:
         if should_stop():
@@ -332,7 +380,7 @@ def preview_queue(files: list[Path], state: Optional[InstallState] = None) -> li
 
 
 def install_queue(
-    files: list[Path],
+    files: "list[Path] | LiveQueue",
     host: str,
     port: int = DBI_INSTALL_PORT,
     remote_dir: str = "/",
@@ -346,7 +394,7 @@ def install_queue(
     on_status: Optional[Callable[[int, Path, str], None]] = None,
     should_stop: Callable[[], bool] = lambda: False,
     log: Callable[[str], None] = print,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Optional[Callable[[float], None]] = None,
     history: Optional["History"] = None,
     reconnect_wait: float = 0,
 ) -> InstallReport:
@@ -354,7 +402,13 @@ def install_queue(
 
     Abre uma conexão nova por arquivo: se o Switch cair no meio de um jogo,
     os seguintes não são afetados e o jogo que falhou é tentado de novo.
-    ``should_stop`` é consultado entre um arquivo e outro, para o botão Parar.
+
+    ``files`` pode ser uma ``LiveQueue``, que a janela muda enquanto a fila
+    roda (adicionar ou remover jogos no meio do envio).
+
+    ``should_stop`` é o botão Parar: ele corta o arquivo que está indo na
+    hora, acorda as esperas e marca o resto como parado. O DBI não guarda um
+    arquivo pela metade, então o jogo cortado volta inteiro na próxima vez.
 
     Com ``reconnect_wait`` (segundos), quando um envio cai o Cartucho espera
     o DBI voltar a responder antes da próxima tentativa, em vez de gastar as
@@ -365,20 +419,32 @@ def install_queue(
     Cada arquivo enviado ou que falhou vai para ``history``.
     """
     state = state or InstallState(None)
+    queue = files if isinstance(files, LiveQueue) else LiveQueue(files)
+    sleep = sleep or stoppable_sleep(should_stop)
     report = InstallReport()
-    total = len(files)
+    index = 0
 
-    def status(index: int, file: Path, text: str) -> None:
+    def status(position: int, file: Path, text: str) -> None:
         if on_status:
-            on_status(index, file, text)
+            on_status(position, file, text)
 
-    for index, file in enumerate(files, start=1):
+    def stop_rest() -> None:
+        rest = queue.pending()
+        queue.set_pending([])
+        for offset, rest_file in enumerate(rest, start=1):
+            status(index + offset, rest_file, STOPPED)
+        report.stopped = True
+        log("Fila parada.")
+
+    while True:
         if should_stop():
-            for rest_index in range(index, total + 1):
-                status(rest_index, files[rest_index - 1], STOPPED)
-            report.stopped = True
-            log("Fila parada.")
+            stop_rest()
             break
+        file = queue.pop()
+        if file is None:
+            break
+        index += 1
+        total = index + len(queue.pending())
 
         if state.is_done(file):
             log(f"[{index}/{total}] {file.name}: já instalado antes, pulando.")
@@ -390,6 +456,7 @@ def install_queue(
         started = time.monotonic()
         size = file.stat().st_size
         attempt = 0
+        stopped_now = False
         for attempt in range(1, retries + 1):
             status(index, file, SENDING if attempt == 1 else RETRYING)
             progress = progress_factory(index, total, file) if progress_factory else None
@@ -397,9 +464,15 @@ def install_queue(
                 with SwitchFTP(
                     host, port=port, user=user, password=password, timeout=timeout
                 ) as sw:
-                    sw.upload(file, remote_dir, progress=progress)
+                    sw.upload(file, remote_dir, progress=progress, should_stop=should_stop)
+            except StoppedError:
+                stopped_now = True
+                break
             except CartuchoError as exc:
                 last_error = str(exc)
+                if should_stop():
+                    stopped_now = True
+                    break
                 if attempt < retries:
                     if reconnect_wait > 0:
                         log(
@@ -410,6 +483,7 @@ def install_queue(
                         try:
                             if not wait_for_switch(host, port, max_wait=reconnect_wait, sleep=sleep,
                                                    should_stop=should_stop):
+                                stopped_now = True
                                 break
                         except CartuchoError as wait_error:
                             last_error = str(wait_error)
@@ -420,6 +494,9 @@ def install_queue(
                             f"de {retries}. Tentando de novo em {retry_delay:.0f}s."
                         )
                         sleep(retry_delay)
+                        if should_stop():
+                            stopped_now = True
+                            break
                 continue
             if history:
                 history.record(file, size, time.monotonic() - started, True, attempt, host, port)
@@ -430,8 +507,10 @@ def install_queue(
             break
         else:
             attempt = retries
-        if not state.is_done(file) and should_stop():
+        queue.finish()
+        if not state.is_done(file) and (stopped_now or should_stop()):
             status(index, file, STOPPED)
+            log(f"[{index}/{total}] {file.name}: parado no meio. Ele vai inteiro de novo da próxima vez.")
             continue  # o começo do laço marca o resto como parado
         if not state.is_done(file):
             if history:

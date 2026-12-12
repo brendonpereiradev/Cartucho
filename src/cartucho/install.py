@@ -363,9 +363,9 @@ def group_queue(files: list[Path]) -> list[GameGroup]:
 PENDING, SENDING, RETRYING, SENT, SKIPPED, FAILED, STOPPED = (
     "na fila",
     "enviando",
-    "tentando de novo",
+    "repetindo",
     "enviado",
-    "já instalado",
+    "pulado",
     "falhou",
     "parado",
 )

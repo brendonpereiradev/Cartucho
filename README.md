@@ -24,9 +24,9 @@ O código fica em `src/cartucho/`: `gui.py` (janela em PySide6, com tema escuro 
 
 | Funcionalidade | Descrição |
 |---|---|
-| Instalar jogos | Arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Tentar de novo as falhas". |
-| Arquivos no SD | Navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000). |
-| Home server | Liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`. |
+| Instalar | Arraste arquivos ou pastas. O Cartucho agrupa por jogo, coloca na ordem base, atualização, DLC, mostra a prévia da fila e manda para a porta de instalação do DBI, com progresso por arquivo e total. Se algo falhar, aparece o botão "Repetir". |
+| Arquivos | Navega nas pastas do cartão SD e envia homebrew, mods e saves (ftpd, sys-ftpd ou DBI na porta 5000). |
+| Servidor | Liga um servidor HTTP no PC para o modo "Home server" do DBI e mostra a linha pronta para o `dbi.config`. |
 | Seu Switch | Na barra da esquerda, o IP fica salvo. **Procurar** acha o Switch na rede sozinho e **Testar** diz se o FTP e o DBI estão respondendo. Se o IP mudar (depois de reiniciar o Switch, por exemplo), a fila procura o DBI na rede e troca o IP sozinha. |
 | Histórico | Cada arquivo mandado para o DBI fica anotado: quando, tamanho, tempo, velocidade, tentativas e se terminou bem. |
 | Fila resistente | Cada arquivo vai numa conexão própria. Se a conexão cair, o Cartucho espera o DBI voltar antes de tentar de novo. O que já foi instalado fica anotado para não repetir, e se o app fechar no meio, ele oferece continuar a fila na próxima vez. |
@@ -93,29 +93,29 @@ Baixe o `Cartucho.exe` da página **Releases** do repositório e dê dois clique
 Funciona com servidores FTP homebrew:
 
 - **DBI**: no menu principal, "Run FTP server". Segundo a [documentação do DBI](https://github.com/rashevskyv/dbi), a porta 5000 dá acesso aos arquivos do SD e a porta 6000 instala os arquivos recebidos.
-- **ftpd ou sys-ftpd**: acesso ao cartão SD, normalmente na porta 5000 (só para a tela Arquivos no SD).
+- **ftpd ou sys-ftpd**: acesso ao cartão SD, normalmente na porta 5000 (só para a tela Arquivos).
 
 O IP do Switch aparece na tela do DBI ou do ftpd, ou em Configurações > Internet.
 
 ### Instalar de madrugada
 
 1. Abra o Cartucho e coloque o IP do Switch na barra da esquerda.
-2. Arraste a pasta com os jogos para a tela **Instalar jogos** e confira a prévia.
-3. Clique em **Instalar tudo**.
+2. Arraste a pasta com os jogos para a tela **Instalar** e confira a prévia.
+3. Clique em **Instalar**.
 4. No Switch, abra o DBI e escolha **Run FTP server**.
 
-Com a opção "Esperar o DBI ligar" (padrão 30 min), dá para clicar em Instalar tudo antes de abrir o DBI: o Cartucho fica esperando o Switch aparecer na rede.
+Com a opção "Espera" (padrão 30 min), dá para clicar em Instalar antes de abrir o DBI: o Cartucho fica esperando o Switch aparecer na rede.
 
 Durante a fila:
 
 - Cada arquivo vai numa conexão própria. Se cair, ele espera o DBI voltar a responder (até o tempo de "Esperar o DBI") e tenta de novo (padrão 3 tentativas).
 - O DBI instala enquanto recebe e a documentação dele não fala em continuar um arquivo do meio, então a nova tentativa manda aquele arquivo inteiro de novo. Os que já terminaram não são reenviados.
-- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. "Pular o que já foi instalado" vem ligado.
-- A fila que falta fica em `~/.cartucho/fila.json`. Se o Cartucho fechar ou o PC desligar no meio, na próxima vez aparece **Continuar a fila**.
+- O que já foi instalado fica anotado em `~/.cartucho/instalados.json`. "Pular instalados" vem ligado.
+- A fila que falta fica em `~/.cartucho/fila.json`. Se o Cartucho fechar ou o PC desligar no meio, na próxima vez aparece **Continuar**.
 - Se o IP do Switch mudou, o Cartucho procura o DBI nos outros endereços da rede de casa e segue com o IP novo.
 - Cada envio vai para a tela **Histórico** e para `~/.cartucho/historico.jsonl` (uma linha por arquivo).
 - O registro da fila (quedas, tentativas, erros) fica em `~/.cartucho/cartucho.log`, para dar para ver o que aconteceu depois de fechar o app.
-- Se um arquivo da fila for apagado ou movido no PC, ele aparece como **sumiu do PC** e a fila segue com os outros.
+- Se um arquivo da fila for apagado ou movido no PC, ele aparece como **sumiu** e a fila segue com os outros.
 - Durante a fila, **Testar** e **Procurar** ficam desligados, porque abririam outra conexão com o DBI no meio do envio.
 - O botão **Parar** corta na hora o arquivo que está indo e para a fila. O DBI não guarda o arquivo pela metade, então esse jogo vai inteiro de novo na próxima vez (ele aparece como parado e o botão de tentar de novo manda ele e o resto).
 - Dá para **adicionar e remover jogos com a fila rodando**: o que entra vai para o fim da ordem e o que sai não é enviado. Só o arquivo que está indo naquela hora não sai da fila (para ele, use Parar).
@@ -162,11 +162,11 @@ O Procurar testa os endereços da mesma rede do PC (ex: `192.168.0.1` a `192.168
 
 ### Home server (alternativa)
 
-Na tela **Home server**, escolha a pasta e clique em **Ligar servidor**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.
+Na tela **Servidor**, escolha a pasta e clique em **Ligar**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.
 
 ### Cartão SD em FAT32
 
-Se o SD estiver em FAT32, nenhum arquivo maior que 4 GB cabe nele como um arquivo só. Isso vale para a tela Arquivos no SD.
+Se o SD estiver em FAT32, nenhum arquivo maior que 4 GB cabe nele como um arquivo só. Isso vale para a tela Arquivos.
 
 ### Atualização automática
 

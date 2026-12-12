@@ -330,7 +330,7 @@ def test_arquivo_que_sumiu_nao_quebra_a_janela(window, tmp_path):
     alvo.unlink()
     page.refresh_tree()
     status = dict((name, rows) for name, rows in child_rows(page.tree))["Jogo B"][0][1]
-    assert status == "sumiu do PC"
+    assert status == "sumiu"
     assert "3 para instalar" in page.summary.text()
 
 

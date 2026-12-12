@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QTreeWidget,
@@ -106,7 +107,7 @@ ON_ACCENT = "#160b07"
 OK = "#9ccf7f"
 
 LOG_MAX_BYTES = 2 * 1024 * 1024
-MISSING = "sumiu do PC"
+MISSING = "sumiu"
 STATUS_COLORS = {
     PENDING: FAINT,
     SENDING: ACCENT,
@@ -133,7 +134,7 @@ MONO = "IBM Plex Mono"
 
 UPDATE_FAILED = (
     "Não deu para procurar atualização agora. "
-    f'<a href="{updater.RELEASES_PAGE}" style="color: {ACCENT};">Baixar no GitHub</a>'
+    f'<a href="{updater.RELEASES_PAGE}" style="color: {ACCENT};">Baixar</a>'
 )
 
 STYLE = f"""
@@ -180,11 +181,11 @@ QPushButton:disabled {{ color: {FAINT}; border-color: {LINE}; background: transp
 QPushButton#iconButton {{ padding: 5px; min-width: 18px; }}
 QPushButton#primary {{
     background: {ACCENT}; border: 1px solid {ACCENT}; color: {ON_ACCENT};
-    padding: 9px 22px; font-weight: 600;
+    padding: 9px 18px; font-weight: 600;
 }}
 QPushButton#primary:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
 QPushButton#primary:pressed {{ background: #e8431f; }}
-QPushButton#primary:disabled {{ background: #2b1a15; border-color: #2b1a15; color: #6e4c41; }}
+QPushButton#primary:disabled {{ background: {RAISED}; border-color: {LINE}; color: {FAINT}; }}
 QPushButton#link {{ border: none; padding: 2px 0; color: {ACCENT}; background: transparent; font-weight: 600; }}
 QPushButton#link:hover {{ color: {ACCENT_HOVER}; text-decoration: underline; }}
 QPushButton#link:disabled {{ color: {FAINT}; }}
@@ -194,6 +195,8 @@ QCheckBox:hover {{ color: {TEXT}; }}
 QCheckBox::indicator {{ width: 12px; height: 12px; border-radius: 0; border: 1px solid {FAINT}; background: transparent; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 QCheckBox::indicator:disabled {{ border-color: {LINE_STRONG}; }}
+QCheckBox::indicator:checked:disabled {{ background: {FAINT}; border-color: {FAINT}; }}
+QCheckBox:disabled {{ color: {FAINT}; }}
 
 QTreeWidget, QListWidget {{ background: transparent; border: none; outline: none; }}
 QTreeWidget::item, QListWidget::item {{ padding: 5px 4px; border: none; }}
@@ -354,6 +357,14 @@ def label(text: str = "", name: str = "") -> QLabel:
     return widget
 
 
+def page_sub(text: str) -> QLabel:
+    """Subtítulo da página. Quebra a linha em vez de passar por cima do resumo."""
+    widget = label(text, "pageSub")
+    widget.setWordWrap(True)
+    widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+    return widget
+
+
 def eyebrow(text: str) -> QLabel:
     """Título pequeno de seção, em mono e caixa alta."""
     return label(text.upper(), "eyebrow")
@@ -503,11 +514,11 @@ class InstallPage(QWidget):
         head = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(4)
-        titles.addWidget(label("Instalar jogos", "pageTitle"))
-        titles.addWidget(label("Arraste os arquivos. O Cartucho organiza por jogo e o DBI instala um por um.", "pageSub"))
-        head.addLayout(titles)
-        head.addStretch()
-        self.summary = label("Fila vazia", "mono")
+        titles.addWidget(label("Instalar", "pageTitle"))
+        titles.addWidget(page_sub("Arraste os jogos. O DBI instala um por um."))
+        head.addLayout(titles, 1)
+        head.addSpacing(24)
+        self.summary = label("Vazia", "mono")
         head.addWidget(self.summary, alignment=Qt.AlignBottom)
         root.addLayout(head)
         root.addSpacing(20)
@@ -545,7 +556,7 @@ class InstallPage(QWidget):
         self.btn_discard = button("Descartar", kind="link")
         self.btn_discard.setStyleSheet(f"color: {MUTED};")
         self.btn_discard.clicked.connect(self.discard_saved_queue)
-        self.btn_resume = button("Continuar a fila")
+        self.btn_resume = button("Continuar", kind="primary")
         self.btn_resume.clicked.connect(self.resume_saved_queue)
         resume_layout.addWidget(self.btn_discard)
         resume_layout.addSpacing(12)
@@ -578,26 +589,27 @@ class InstallPage(QWidget):
         pick_row = QHBoxLayout()
         pick_row.setAlignment(Qt.AlignCenter)
         pick_row.setSpacing(8)
-        empty_files = button("Escolher arquivos", "plus")
+        empty_files = button("Arquivos", "plus")
         empty_files.clicked.connect(self.pick_files)
-        empty_folder = button("Escolher pasta", "folder")
+        empty_folder = button("Pasta", "folder")
         empty_folder.clicked.connect(self.pick_folder)
         pick_row.addWidget(empty_files)
         pick_row.addWidget(empty_folder)
         empty_layout.addLayout(pick_row)
         empty_layout.addSpacing(40)
-        steps = label("1  SOLTE OS JOGOS     2  NO SWITCH: DBI › RUN FTP SERVER     3  INSTALAR TUDO", "steps")
+        steps = label("1  SOLTE OS JOGOS     2  DBI › RUN FTP SERVER     3  INSTALAR", "steps")
         empty_layout.addWidget(steps, alignment=Qt.AlignCenter)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["JOGO / ARQUIVO", "TIPO", "TAMANHO", "SITUAÇÃO"])
+        self.tree.setHeaderLabels(["JOGO", "TIPO", "TAMANHO", "SITUAÇÃO"])
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(22)
         self.tree.setItemsExpandable(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setUniformRowHeights(True)
         self.tree.setFocusPolicy(Qt.NoFocus)
+        self.tree.setTextElideMode(Qt.ElideMiddle)
         header = self.tree.header()
         header.setFont(font(10.5, 500, mono=True, spacing=1.2))
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -633,15 +645,15 @@ class InstallPage(QWidget):
         self.retries = QSpinBox()
         self.retries.setRange(1, 10)
         self.retries.setValue(window.config["retries"])
-        self.skip_installed = QCheckBox("Pular o que já foi instalado")
+        self.skip_installed = QCheckBox("Pular instalados")
         self.skip_installed.setChecked(window.config["skip_installed"])
         self.skip_installed.toggled.connect(self.refresh_tree)
 
         options = QHBoxLayout()
         options.setSpacing(0)
         for text, widget, width, tip in (
-            ("Porta", self.port, 56, "O DBI instala o que chega na porta 6000."),
-            ("Esperar o DBI", self.wait, 64, "Dá para começar aqui antes de abrir o DBI no Switch."),
+            ("Porta", self.port, 52, "O DBI instala o que chega na porta 6000."),
+            ("Espera", self.wait, 60, "Dá para começar aqui antes de abrir o DBI no Switch."),
             ("Tentativas", self.retries, 28, "Se a conexão cair, tenta de novo."),
         ):
             widget.setToolTip(tip)
@@ -651,20 +663,21 @@ class InstallPage(QWidget):
             options.addWidget(label(text, "hint"))
             options.addSpacing(8)
             options.addWidget(widget)
-            options.addSpacing(22)
+            options.addSpacing(16)
         options.addWidget(self.skip_installed)
         options.addStretch()
 
-        self.btn_retry = button("Tentar de novo as falhas", "refresh")
+        self.btn_retry = button("Repetir", "refresh")
         self.btn_retry.clicked.connect(self.retry_failed)
         self.btn_retry.hide()
         self.btn_stop = button("Parar", "stop")
         self.btn_stop.clicked.connect(self.stop)
         self.btn_stop.setEnabled(False)
-        self.btn_install = button("Instalar tudo", kind="primary")
+        self.btn_stop.hide()  # só aparece com a fila rodando
+        self.btn_install = button("Instalar", kind="primary")
         self.btn_install.clicked.connect(lambda: self.start())
         self.btn_install.setEnabled(False)
-        self.btn_install.setMinimumWidth(150)
+        self.btn_install.setMinimumWidth(112)
         options.addWidget(self.btn_retry)
         options.addSpacing(8)
         options.addWidget(self.btn_stop)
@@ -676,7 +689,7 @@ class InstallPage(QWidget):
         self.progress = SegmentBar()
         root.addWidget(self.progress)
         root.addSpacing(8)
-        self.progress_label = label("Adicione jogos para montar a fila.", "mono")
+        self.progress_label = label("Adicione jogos.", "mono")
         root.addWidget(self.progress_label)
 
         self.bridge.install_status.connect(self.on_status)
@@ -881,10 +894,10 @@ class InstallPage(QWidget):
             self.summary.setText(
                 f"{games} jogo{'s' if games != 1 else ''}  ·  {pending} para instalar  ·  {human_size(total)}"
             )
-            self.progress_label.setText("Pronto para começar." if pending else "Nada novo para instalar.")
+            self.progress_label.setText("Pronto." if pending else "Nada novo.")
         else:
-            self.summary.setText("Fila vazia")
-            self.progress_label.setText("Adicione jogos para montar a fila.")
+            self.summary.setText("Vazia")
+            self.progress_label.setText("Adicione jogos.")
         self.btn_install.setEnabled(pending > 0 and not self.running)
         self.btn_retry.hide()
         self.progress.set_segments(weights)
@@ -1029,10 +1042,13 @@ class InstallPage(QWidget):
         for widget in (self.skip_installed, self.port, self.wait, self.retries, self.btn_install, self.btn_retry):
             widget.setEnabled(not running)
         self.btn_stop.setEnabled(running)
+        self.btn_stop.setVisible(running)
+        if running:
+            self.btn_retry.hide()
         # Testar e Procurar abrem outra conexão com o DBI, que atrapalharia o envio.
         self.main.btn_test.setEnabled(not running)
         self.main.btn_find.setEnabled(not running)
-        self.btn_install.setText("Instalando..." if running else "Instalar tudo")
+        self.btn_install.setText("Instalando..." if running else "Instalar")
 
     def _set_status(self, row: QTreeWidgetItem, text: str) -> None:
         row.setText(3, text)
@@ -1098,7 +1114,7 @@ class InstallPage(QWidget):
         elif result.failed:
             self.show_banner(
                 f"{len(result.installed)} enviado(s), {len(result.failed)} com erro. "
-                "Confira se o DBI continua no modo FTP e use \"Tentar de novo as falhas\".",
+                "Confira se o DBI continua no modo FTP e use Repetir.",
                 "bad",
             )
             self.progress_label.setText("Terminou com erros.")
@@ -1136,9 +1152,9 @@ class FilesPage(QWidget):
         root.setSpacing(0)
         titles = QVBoxLayout()
         titles.setSpacing(4)
-        titles.addWidget(label("Arquivos no SD", "pageTitle"))
+        titles.addWidget(label("Arquivos", "pageTitle"))
         titles.addWidget(
-            label("Homebrew, mods e saves direto no cartão SD (ftpd, sys-ftpd ou DBI na porta 5000).", "pageSub")
+            page_sub("Homebrew, mods e saves no cartão SD (ftpd, sys-ftpd ou DBI na porta 5000).")
         )
         root.addLayout(titles)
         root.addSpacing(22)
@@ -1215,7 +1231,12 @@ class FilesPage(QWidget):
         self.remote_list = QListWidget()
         self.remote_list.setFont(font(13))
         self.remote_list.itemDoubleClicked.connect(self.open_item)
+        self.remote_list.hide()
         sw_layout.addWidget(self.remote_list, stretch=1)
+        self.remote_hint = label("Clique em atualizar para ver as pastas", "hint")
+        self.remote_hint.setAlignment(Qt.AlignCenter)
+        self.remote_hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        sw_layout.addWidget(self.remote_hint, stretch=1)
         panes.addWidget(sw, stretch=1)
         root.addLayout(panes, stretch=1)
 
@@ -1226,12 +1247,12 @@ class FilesPage(QWidget):
         col = QVBoxLayout()
         col.setSpacing(8)
         self.progress = SegmentBar()
-        self.status = label("Escolha os arquivos e a pasta de destino.", "mono")
+        self.status = label("Escolha os arquivos e o destino.", "mono")
         col.addWidget(self.progress)
         col.addWidget(self.status)
         row.addLayout(col, stretch=1)
         row.addSpacing(24)
-        self.btn_send = button("Enviar para o Switch", kind="primary")
+        self.btn_send = button("Enviar", kind="primary")
         self.btn_send.clicked.connect(self.send)
         row.addWidget(self.btn_send, alignment=Qt.AlignTop)
         root.addLayout(row)
@@ -1387,6 +1408,9 @@ class FilesPage(QWidget):
             )
             item.setData(Qt.UserRole, entry)
             self.remote_list.addItem(item)
+        self.remote_list.setVisible(bool(entries))
+        self.remote_hint.setText("Pasta vazia")
+        self.remote_hint.setVisible(not entries)
         self.main.mark_connected()
 
     def on_progress(self, text: str, sent: int, total: int) -> None:
@@ -1416,15 +1440,15 @@ class ServerPage(QWidget):
         root.setSpacing(0)
         titles = QVBoxLayout()
         titles.setSpacing(4)
-        titles.addWidget(label("Home server", "pageTitle"))
+        titles.addWidget(label("Servidor", "pageTitle"))
         titles.addWidget(
-            label("Outra forma de instalar: o DBI navega numa pasta do PC e você escolhe na tela do Switch.", "pageSub")
+            page_sub("Home server do DBI: você escolhe os jogos na tela do Switch.")
         )
         root.addLayout(titles)
         root.addSpacing(28)
 
         box, layout = section(spacing=12)
-        layout.addWidget(eyebrow("Pasta servida"))
+        layout.addWidget(eyebrow("Pasta"))
         row = QHBoxLayout()
         row.setSpacing(16)
         self.folder = QLineEdit(window.config["http_folder"])
@@ -1449,7 +1473,7 @@ class ServerPage(QWidget):
         self.pill = label("Desligado", "pillOff")
         status_row.addWidget(self.pill)
         status_row.addStretch()
-        self.toggle = button("Ligar servidor", kind="primary")
+        self.toggle = button("Ligar", kind="primary")
         self.toggle.clicked.connect(self.toggle_server)
         status_row.addWidget(self.toggle)
         layout.addLayout(status_row)
@@ -1460,7 +1484,7 @@ class ServerPage(QWidget):
         root.addSpacing(26)
 
         cfg, cfg_layout = section(spacing=10)
-        cfg_layout.addWidget(eyebrow("Linha para o dbi.config"))
+        cfg_layout.addWidget(eyebrow("dbi.config"))
         hint = label(
             "Coloque na seção [Network sources] do dbi.config, no Switch. Depois abra o DBI e escolha Home server.",
             "hint",
@@ -1504,7 +1528,7 @@ class ServerPage(QWidget):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.main.save_config()
         set_pill(self.pill, f"Ligado em http://{local_ip()}:{self.server.server_address[1]}/", "pillOk")
-        self.toggle.setText("Desligar servidor")
+        self.toggle.setText("Desligar")
 
     def stop(self) -> None:
         if self.server:
@@ -1512,7 +1536,7 @@ class ServerPage(QWidget):
             self.server.server_close()
             self.server = None
         set_pill(self.pill, "Desligado", "pillOff")
-        self.toggle.setText("Ligar servidor")
+        self.toggle.setText("Ligar")
 
 
 # ----------------------------------------------------------------------
@@ -1530,9 +1554,9 @@ class HistoryPage(QWidget):
         titles = QVBoxLayout()
         titles.setSpacing(4)
         titles.addWidget(label("Histórico", "pageTitle"))
-        titles.addWidget(label("Tudo o que foi mandado para o DBI instalar, do mais novo para o mais antigo.", "pageSub"))
-        head.addLayout(titles)
-        head.addStretch()
+        titles.addWidget(page_sub("Envios para o DBI, do mais novo ao mais antigo."))
+        head.addLayout(titles, 1)
+        head.addSpacing(24)
         self.summary = label("", "mono")
         head.addWidget(self.summary, alignment=Qt.AlignBottom)
         root.addLayout(head)
@@ -1546,12 +1570,13 @@ class HistoryPage(QWidget):
         self.table.setUniformRowHeights(True)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setTextElideMode(Qt.ElideMiddle)
         header = self.table.header()
         header.setFont(font(10.5, 500, mono=True, spacing=1.2))
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 140), (2, 92), (3, 200), (4, 100)):
+        for col, width in ((0, 140), (2, 92), (3, 160), (4, 100)):
             header.setSectionResizeMode(col, QHeaderView.Fixed)
             header.resizeSection(col, width)
         self.empty = label("Nada enviado ainda. Cada jogo que for para o DBI aparece aqui.", "hint")
@@ -1568,7 +1593,7 @@ class HistoryPage(QWidget):
         path = self.main.install_page.history.path
         self.path_label = label(str(path) if path else "", "mono")
         bottom.addWidget(self.path_label, stretch=1)
-        self.btn_open = button("Abrir a pasta", "folder")
+        self.btn_open = button("Abrir", "folder")
         self.btn_open.clicked.connect(self.open_folder)
         bottom.addWidget(self.btn_open)
         root.addLayout(bottom)
@@ -1682,9 +1707,9 @@ class MainWindow(QMainWindow):
         self.nav_buttons: list[QPushButton] = []
         for index, (text, page) in enumerate(
             (
-                ("Instalar jogos", self.install_page),
-                ("Arquivos no SD", self.files_page),
-                ("Home server", self.server_page),
+                ("Instalar", self.install_page),
+                ("Arquivos", self.files_page),
+                ("Servidor", self.server_page),
                 ("Histórico", self.history_page),
             )
         ):
@@ -1723,7 +1748,7 @@ class MainWindow(QMainWindow):
         self.host_edit.editingFinished.connect(self.save_config)
         conn_layout.addWidget(self.host_edit)
         conn_layout.addSpacing(4)
-        self.pill = label("Não testado", "pillOff")
+        self.pill = label("Sem teste", "pillOff")
         conn_layout.addWidget(self.pill)
         self.conn_hint = label("", "hint")
         self.conn_hint.setWordWrap(True)

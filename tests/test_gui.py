@@ -27,6 +27,14 @@ def window(qtbot, tmp_path, monkeypatch):
     return win
 
 
+def big_file(folder, name, size=8 * 1024 * 1024):
+    folder.mkdir(exist_ok=True)
+    path = folder / name
+    with path.open("wb") as handle:
+        handle.truncate(size)
+    return path
+
+
 def make_games(folder):
     folder.mkdir()
     names = {
@@ -262,8 +270,6 @@ def test_fila_que_parou_aparece_ao_abrir(window, qtbot, tmp_path):
 
 
 def test_parar_libera_a_janela(window, qtbot, tmp_path, slow_switch):
-    from tests.test_parar_e_fila_viva import big_file
-
     page = window.install_page
     big_file(tmp_path / "jogos", "Grande [0100AAAA00000000].nsp")
     page.add_paths([str(tmp_path / "jogos")])
@@ -284,8 +290,6 @@ def test_parar_libera_a_janela(window, qtbot, tmp_path, slow_switch):
 
 
 def test_mexer_na_fila_durante_o_envio(window, qtbot, tmp_path, slow_switch):
-    from tests.test_parar_e_fila_viva import big_file
-
     page = window.install_page
     pasta = tmp_path / "jogos"
     big_file(pasta, "Grande [0100AAAA00000000].nsp")

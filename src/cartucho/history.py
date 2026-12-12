@@ -100,9 +100,22 @@ class History:
                 break
             try:
                 data = json.loads(line)
-                entries.append(Entry(**{k: v for k, v in data.items() if k in fields}))
+                if not isinstance(data, dict):
+                    continue
+                entry = Entry(**{k: v for k, v in data.items() if k in fields})
             except (ValueError, TypeError):
                 continue
+            # Linha editada na mão com tipos errados quebraria a tela.
+            if not (
+                isinstance(entry.quando, str)
+                and isinstance(entry.arquivo, str)
+                and isinstance(entry.caminho, str)
+                and isinstance(entry.tamanho, int)
+                and isinstance(entry.segundos, (int, float))
+                and isinstance(entry.resultado, str)
+            ):
+                continue
+            entries.append(entry)
         return entries
 
 

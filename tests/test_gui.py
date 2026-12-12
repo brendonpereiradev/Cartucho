@@ -321,3 +321,42 @@ def test_mexer_na_fila_durante_o_envio(window, qtbot, tmp_path, slow_switch):
 
     page.btn_stop.click()
     qtbot.waitUntil(lambda: not page.running, timeout=5000)
+
+
+def test_arquivo_que_sumiu_nao_quebra_a_janela(window, tmp_path):
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    alvo = next((tmp_path / "jogos").glob("Jogo B*"))
+    alvo.unlink()
+    page.refresh_tree()
+    status = dict((name, rows) for name, rows in child_rows(page.tree))["Jogo B"][0][1]
+    assert status == "sumiu do PC"
+    assert "3 para instalar" in page.summary.text()
+
+
+def test_soltar_jogos_com_outros_arquivos(window, tmp_path):
+    page = window.install_page
+    pasta = make_games(tmp_path / "jogos")
+    page.add_paths([str(p) for p in pasta.iterdir()])
+    assert len(page.files) == 4
+    assert "Deixei de fora 1 arquivo" in page.banner.text()
+
+
+def test_parar_com_pular_desligado_nao_reenvia_o_que_foi(window, qtbot, tmp_path, slow_switch):
+    page = window.install_page
+    pasta = tmp_path / "jogos"
+    big_file(pasta, "A Pequeno [0100AAAA00000000].nsp", 10)
+    big_file(pasta, "B Grande [0100BBBB00000000].nsp")
+    page.add_paths([str(pasta)])
+    page.skip_installed.setChecked(False)
+    window.host_edit.setText(slow_switch.host)
+    page.port.setValue(slow_switch.port)
+    page.wait.setValue(0)
+    page.btn_install.click()
+    assert not window.btn_test.isEnabled() and not window.btn_find.isEnabled()
+    qtbot.waitUntil(lambda: child_rows(page.tree)[1][1][0][1].startswith(SENDING), timeout=10000)
+    page.btn_stop.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=5000)
+    assert [f.name for f in page.saved_queue.load()] == ["B Grande [0100BBBB00000000].nsp"]
+    assert window.btn_test.isEnabled() and window.btn_find.isEnabled()
+    assert "Fila parada" in window.log_path.read_text(encoding="utf-8")

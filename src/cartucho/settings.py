@@ -38,9 +38,11 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
     if isinstance(saved, dict):
         for key, default in DEFAULTS.items():
             value = saved.get(key, default)
-            if isinstance(value, type(default)):
+            # bool também é int no Python: "porta": true não pode virar porta 1.
+            if isinstance(value, type(default)) and isinstance(value, bool) == isinstance(default, bool):
                 data[key] = value
-        if saved.get("config_version", 1) < 2:
+        version = saved.get("config_version", 1)
+        if not isinstance(version, int) or version < 2:
             data["skip_installed"] = True
         data["config_version"] = CONFIG_VERSION
     return data

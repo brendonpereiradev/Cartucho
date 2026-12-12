@@ -41,13 +41,18 @@ def find_installables(paths: Iterable[str | os.PathLike]) -> list[Path]:
     for item in paths:
         path = Path(item)
         if path.is_dir():
-            found.extend(
-                sorted(
-                    p
-                    for p in path.rglob("*")
-                    if p.is_file() and p.suffix.lower() in INSTALLABLE_EXTENSIONS
-                )
-            )
+            errors: list[OSError] = []
+            in_folder: list[Path] = []
+            # os.walk pula as subpastas que não dá para ler em vez de travar.
+            for folder, _dirs, names in os.walk(path, onerror=errors.append):
+                for name in names:
+                    if Path(name).suffix.lower() in INSTALLABLE_EXTENSIONS:
+                        candidate = Path(folder) / name
+                        if candidate.is_file():
+                            in_folder.append(candidate)
+            if not in_folder and errors:
+                raise CartuchoError(f"Não consegui ler a pasta {path.name}: {errors[0].strerror or errors[0]}")
+            found.extend(sorted(in_folder))
         elif path.is_file():
             if path.suffix.lower() not in INSTALLABLE_EXTENSIONS:
                 raise CartuchoError(
@@ -148,27 +153,38 @@ class InstallState:
         self.done: dict[str, dict] = {}
         if path and path.exists():
             try:
-                self.done = json.loads(path.read_text(encoding="utf-8"))
+                loaded = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                self.done = {}
+                loaded = {}
+            self.done = loaded if isinstance(loaded, dict) else {}
 
     @staticmethod
     def key(file: Path) -> str:
         return f"{file.name}|{file.stat().st_size}"
 
     def is_done(self, file: Path) -> bool:
-        return self.key(file) in self.done
+        try:
+            return self.key(file) in self.done
+        except OSError:  # o arquivo sumiu do PC
+            return False
 
     def mark_done(self, file: Path) -> None:
-        self.done[self.key(file)] = {
+        try:
+            key = self.key(file)
+        except OSError:
+            key = f"{file.name}|?"
+        self.done[key] = {
             "arquivo": str(file),
             "instalado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.done, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.path)
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(self.done, indent=2, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(self.path)
+            except OSError:
+                pass  # sem permissão para gravar não pode parar a fila
 
 
 class SavedQueue:
@@ -454,7 +470,16 @@ def install_queue(
 
         last_error = ""
         started = time.monotonic()
-        size = file.stat().st_size
+        try:
+            size = file.stat().st_size
+        except OSError:
+            message = "O arquivo sumiu do PC antes de ser enviado."
+            if history:
+                history.record(file, 0, 0, False, 0, host, port, message)
+            report.failed.append((file, message))
+            status(index, file, FAILED)
+            log(f"[{index}/{total}] {file.name}: {message}")
+            continue
         attempt = 0
         stopped_now = False
         for attempt in range(1, retries + 1):

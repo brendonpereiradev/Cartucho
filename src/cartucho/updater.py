@@ -212,7 +212,10 @@ def download(
         raise UpdateError("O arquivo de SHA-256 do release está vazio ou estranho.")
     expected = match.group(1).lower()
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise UpdateError(f"Não consegui gravar na pasta do Cartucho ({dest_dir}): {exc}") from exc
     final = dest_dir / f"Cartucho-{release.version_text}.novo"
     part = final.with_suffix(".part")
     digest = hashlib.sha256()

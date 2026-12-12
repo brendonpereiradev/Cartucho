@@ -18,6 +18,7 @@ from typing import Callable, Iterable, Optional
 # Porta padrão dos servidores FTP homebrew do Switch (sys-ftpd, ftpd, DBI).
 DEFAULT_PORT = 5000
 DEFAULT_TIMEOUT = 30
+CONNECT_TIMEOUT = 20
 # Blocos de 1 MiB deixam a transferência rápida sem gastar muita memória.
 BLOCK_SIZE = 1024 * 1024
 
@@ -92,11 +93,17 @@ class SwitchFTP:
     # Conexão
     # ------------------------------------------------------------------
     def connect(self) -> "SwitchFTP":
-        ftp = ftplib.FTP(timeout=self.timeout)
+        # Para conectar e entrar, um tempo curto: se o Switch sumiu da rede,
+        # o erro aparece logo (e o Parar não fica esperando). Depois volta
+        # para o tempo longo, que a instalação precisa.
+        ftp = ftplib.FTP(timeout=min(self.timeout, CONNECT_TIMEOUT))
         ftp.encoding = "utf-8"
         try:
             ftp.connect(self.host, self.port)
             ftp.login(self.user, self.password)
+            ftp.timeout = self.timeout
+            if ftp.sock is not None:
+                ftp.sock.settimeout(self.timeout)
         except (OSError, ftplib.Error) as exc:
             try:
                 ftp.close()

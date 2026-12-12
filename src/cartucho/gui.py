@@ -66,6 +66,7 @@ from .install import (
     DEFAULT_QUEUE_FILE,
     DEFAULT_STATE_FILE,
     FAILED,
+    INSTALLABLE_EXTENSIONS,
     PENDING,
     RETRYING,
     SENDING,
@@ -104,6 +105,8 @@ ACCENT_HOVER = "#ff6a48"
 ON_ACCENT = "#160b07"
 OK = "#9ccf7f"
 
+LOG_MAX_BYTES = 2 * 1024 * 1024
+MISSING = "sumiu do PC"
 STATUS_COLORS = {
     PENDING: FAINT,
     SENDING: ACCENT,
@@ -112,9 +115,19 @@ STATUS_COLORS = {
     SKIPPED: FAINT,
     FAILED: ACCENT,
     STOPPED: MUTED,
+    MISSING: ACCENT,
 }
 
+def file_size(path: Path) -> Optional[int]:
+    """Tamanho do arquivo, ou None se ele sumiu do PC."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 FONT_DIR = Path(__file__).with_name("fonts")
+
 SANS = "IBM Plex Sans"
 MONO = "IBM Plex Mono"
 
@@ -680,7 +693,7 @@ class InstallPage(QWidget):
             self.resume_bar.hide()
             self.resume_gap.hide()
             return
-        size = human_size(sum(f.stat().st_size for f in pending))
+        size = human_size(sum(file_size(f) or 0 for f in pending))
         count = len(pending)
         self.resume_text.setText(
             f"Ficaram {count} arquivo{'s' if count > 1 else ''} ({size}) da última fila, que parou antes de terminar."
@@ -716,8 +729,15 @@ class InstallPage(QWidget):
             self.add_paths([name])
 
     def add_paths(self, paths: list) -> None:
+        # Soltar jogos junto com outros arquivos (um .txt, uma imagem) não
+        # deve barrar tudo: os que não são jogo ficam de fora com um aviso.
+        ignored = [
+            Path(p) for p in paths
+            if Path(p).is_file() and Path(p).suffix.lower() not in INSTALLABLE_EXTENSIONS
+        ]
+        wanted = [p for p in paths if Path(p) not in ignored]
         try:
-            new = find_installables(paths)
+            new = find_installables(wanted) if wanted else find_installables(paths[:1])
         except CartuchoError as exc:
             self.show_banner(str(exc), "bad")
             return
@@ -725,8 +745,14 @@ class InstallPage(QWidget):
             self.show_banner("Não achei NSP, NSZ, XCI ou XCZ aí.", "bad")
             return
         # find_installables tira repetidos e ordena base, atualização, DLC.
-        self.files = find_installables(list(self.files) + new)
-        if not self.running:
+        self.files = find_installables([f for f in self.files if f.is_file()] + new)
+        if ignored:
+            count = len(ignored)
+            self.show_banner(
+                f"Deixei de fora {count} arquivo{'s' if count > 1 else ''} que não "
+                f"{'são' if count > 1 else 'é'} NSP, NSZ, XCI ou XCZ.", "info"
+            )
+        elif not self.running:
             self.hide_banner()
         self.refresh_tree()
         self.sync_live()
@@ -770,9 +796,10 @@ class InstallPage(QWidget):
             if f != current
             and self.run_status.get(str(f), PENDING) == PENDING
             and not state.is_done(f)
+            and f.is_file()
         ]
         self.live.set_pending(pending)
-        self.queue = [f for f in self.files if not state.is_done(f)]
+        self.queue = [f for f in self.files if not state.is_done(f) and self.run_status.get(str(f)) != SENT]
         self.saved_queue.save(self.queue)
         # A barra de progresso passa a contar o que entrou ou saiu.
         in_run = [
@@ -808,17 +835,20 @@ class InstallPage(QWidget):
             group_size = 0
             for item in group.items:
                 position += 1
-                size = item.path.stat().st_size
+                found_size = file_size(item.path)
+                size = found_size or 0
                 group_size += size
                 done = state.is_done(item.path)
                 status = SKIPPED if done else PENDING
+                if found_size is None:
+                    status = MISSING
                 if self.running:
                     status = self.run_status.get(str(item.path), status)
                 if status == PENDING:
                     pending += 1
                     total += size
                     weights.append(size)
-                row = QTreeWidgetItem([item.path.name, item.kind, human_size(size), status])
+                row = QTreeWidgetItem([item.path.name, item.kind, human_size(found_size), status])
                 row.setData(0, Qt.UserRole, str(item.path))
                 row.setToolTip(0, f"{item.path}\nTitle ID: {item.title_id_hex}")
                 row.setFont(0, name_font)
@@ -878,7 +908,13 @@ class InstallPage(QWidget):
         self.run_status = {}
         self.current_sent = 0
         self.done_bytes = 0
-        sizes = [f.stat().st_size for f in files if not state.is_done(f)]
+        files = [f for f in files if file_size(f) is not None]
+        if not files:
+            self.running = False
+            self.set_running_ui(False)
+            self.show_banner("Os arquivos da fila sumiram do PC.", "bad")
+            return
+        sizes = [file_size(f) or 0 for f in files if not state.is_done(f)]
         self.total_bytes = sum(sizes)
         self.progress.set_segments(sizes)
         self.progress.setValue(0)
@@ -993,6 +1029,9 @@ class InstallPage(QWidget):
         for widget in (self.skip_installed, self.port, self.wait, self.retries, self.btn_install, self.btn_retry):
             widget.setEnabled(not running)
         self.btn_stop.setEnabled(running)
+        # Testar e Procurar abrem outra conexão com o DBI, que atrapalharia o envio.
+        self.main.btn_test.setEnabled(not running)
+        self.main.btn_find.setEnabled(not running)
         self.btn_install.setText("Instalando..." if running else "Instalar tudo")
 
     def _set_status(self, row: QTreeWidgetItem, text: str) -> None:
@@ -1037,7 +1076,12 @@ class InstallPage(QWidget):
         self.live = None
         self.set_running_ui(False)
         state = self.state()
-        left = [f for f in self.queue if not state.is_done(f)]
+        # O que foi enviado nesta fila não volta, mesmo com "pular o que já
+        # foi instalado" desligado (aí o estado não guarda nada).
+        left = [
+            f for f in self.queue
+            if not state.is_done(f) and self.run_status.get(str(f)) not in (SENT, SKIPPED)
+        ]
         if isinstance(result, str) or result.stopped or result.failed:
             self.saved_queue.save(left)
         else:
@@ -1257,6 +1301,8 @@ class FilesPage(QWidget):
         threading.Thread(target=target, daemon=True).start()
 
     def refresh(self) -> None:
+        if self.busy:
+            return
         path = normalize_remote(self.path.text())
         self.path.setText(path)
         try:
@@ -1279,6 +1325,8 @@ class FilesPage(QWidget):
             self.make_folder(name.strip())
 
     def make_folder(self, name: str) -> None:
+        if self.busy:
+            return
         base = normalize_remote(self.path.text())
         target = normalize_remote(f"{base}/{name}")
         try:
@@ -1297,6 +1345,8 @@ class FilesPage(QWidget):
         self.run(work)
 
     def send(self) -> None:
+        if self.busy:
+            return
         try:
             client = self.client()
         except CartuchoError as exc:
@@ -1579,6 +1629,10 @@ class MainWindow(QMainWindow):
         self.discover = find_switches
         self.bridge = Bridge()
         self.history: list[str] = []
+        # O registro da fila (quedas, tentativas, erros) também vai para um
+        # arquivo, para dar para ver o que aconteceu depois de fechar.
+        self.log_path = (self.data_dir or settings.CONFIG_DIR) / "cartucho.log"
+        self.log_lock = threading.Lock()
         self.setWindowTitle("Cartucho")
         self.setWindowIcon(brand_icon())
         self.resize(1140, 740)
@@ -1698,6 +1752,8 @@ class MainWindow(QMainWindow):
 
     # --- Achar o Switch na rede -----------------------------------------
     def find_switch(self) -> None:
+        if self.install_page.running:
+            return  # não abre outra conexão com o DBI no meio do envio
         set_pill(self.pill, "Procurando...", "pillOff")
         self.conn_hint.hide()
         self.btn_find.setEnabled(False)
@@ -1752,6 +1808,15 @@ class MainWindow(QMainWindow):
     def log(self, text: str) -> None:
         self.history.append(f"{time.strftime('%H:%M:%S')}  {text}")
         del self.history[:-500]
+        with self.log_lock:
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                if self.log_path.exists() and self.log_path.stat().st_size > LOG_MAX_BYTES:
+                    self.log_path.replace(self.log_path.with_suffix(".log.1"))
+                with self.log_path.open("a", encoding="utf-8") as handle:
+                    handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+            except OSError:
+                pass  # sem permissão para gravar não pode atrapalhar a janela
 
     def save_config(self) -> None:
         self.config.update(
@@ -1772,6 +1837,8 @@ class MainWindow(QMainWindow):
             set_pill(self.pill, "Conectado", "pillOk")
 
     def test_connection(self) -> None:
+        if self.install_page.running:
+            return  # não abre outra conexão com o DBI no meio do envio
         host = self.host()
         if not host:
             set_pill(self.pill, "Sem IP", "pillBad")

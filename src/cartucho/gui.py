@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, settings, updater
 from .discover import find_switches, port_open
+from .ftp_transport import FtpTransport
 from .history import DEFAULT_HISTORY_FILE, History, human_duration
 from .client import (
     PROBE_BAD_HOST,
@@ -83,13 +84,13 @@ from .install import (
     copy_warning,
     find_installables,
     group_queue,
-    install_queue,
     only_copies,
-    wait_for_switch,
+    run_queue,
 )
 from .power import keep_awake
 from .rate import RateMeter
 from .serve import dbi_config_line, local_ip, make_server
+from .transport import Transport
 
 # ----------------------------------------------------------------------
 # Visual
@@ -961,16 +962,10 @@ class InstallPage(QWidget):
                 run()
 
         def run():
-            nonlocal host
             try:
-                host = self.find_host(host, port, wait, discover)
-                if host is None:
+                transport = self.connect_ftp(host, port, wait, discover)
+                if transport is None:
                     return
-                if wait > 0:
-                    self.bridge.install_log.emit(f"Esperando o DBI em {host}:{port}...")
-                    if not wait_for_switch(host, port, max_wait=wait * 60, should_stop=self.stop_flag.is_set):
-                        self.bridge.install_done.emit("Parado antes de começar.")
-                        return
 
                 def progress_factory(_index, _total, file):
                     pos = str(file)
@@ -984,10 +979,9 @@ class InstallPage(QWidget):
 
                     return callback
 
-                report = install_queue(
+                report = run_queue(
                     live,
-                    host=host,
-                    port=port,
+                    transport,
                     state=state,
                     retries=retries,
                     progress_factory=progress_factory,
@@ -1005,6 +999,19 @@ class InstallPage(QWidget):
                 self.bridge.install_done.emit(f"Erro inesperado: {exc}")
 
         threading.Thread(target=work, daemon=True, name="cartucho-install").start()
+
+    def connect_ftp(self, host: str, port: int, wait: int, discover) -> Optional[Transport]:
+        """Acha o DBI na rede e espera ele responder. None se pararam antes."""
+        found = self.find_host(host, port, wait, discover)
+        if found is None:
+            return None
+        transport = FtpTransport(found, port)
+        if wait > 0:
+            self.bridge.install_log.emit(f"Esperando o DBI em {found}:{port}...")
+            if not transport.wait_ready(wait * 60, self.stop_flag.is_set):
+                self.bridge.install_done.emit("Parado antes de começar.")
+                return None
+        return transport
 
     def find_host(self, host: str, port: int, wait: int, discover) -> Optional[str]:
         """Confere se o DBI responde no IP salvo; se não, procura o Switch na rede.

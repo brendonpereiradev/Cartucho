@@ -34,6 +34,9 @@ Durante a fila:
 - Durante a fila, **Testar** e **Procurar** ficam desligados, porque abririam outra conexão com o DBI no meio do envio.
 - O botão **Parar** corta na hora o arquivo que está indo e para a fila. O DBI não guarda o arquivo pela metade, então esse jogo vai inteiro de novo na próxima vez (ele aparece como parado e o botão de tentar de novo manda ele e o resto).
 - Dá para **adicionar e remover jogos com a fila rodando**: o que entra vai para o fim da ordem e o que sai não é enviado. Só o arquivo que está indo naquela hora não sai da fila (para ele, use Parar).
+- Enquanto envia, a linha de baixo mostra a velocidade dos últimos segundos e quanto falta para a fila. Quando tudo saiu do PC, aparece **finalizando** até o Switch terminar de gravar.
+- O PC não entra em suspensão com a fila rodando (no Windows). A tela pode apagar.
+- Se a porta mostrar o cartão SD, o Cartucho avisa e confere depois do envio. Se o arquivo ficou guardado no SD, ele aparece como **só copiado**, não entra nos instalados e a fila para. Nesse caso, confira a porta: a documentação do DBI diz que a 6000 instala e a 5000 só mostra os arquivos.
 - No fim aparece um aviso verde (tudo certo) ou vermelho (com erro), e a janela pisca na barra de tarefas.
 
 ## Jogo base, atualização e DLC
@@ -68,6 +71,7 @@ O botão Testar tenta as portas 5000 (arquivos) e 6000 (instalação do DBI) e d
 | --- | --- |
 | DBI pronto | Tudo certo, pode instalar. |
 | FTP ok, DBI off | Só a porta 5000 respondeu. Para instalar, abra o DBI em **Run FTP server** (o ftpd sozinho não instala). |
+| Porta só copia? | A porta de instalação mostra o cartão SD. No DBI, use a 6000. |
 | DBI fechado | O Switch respondeu, mas o FTP está desligado. Abra o DBI em **Run FTP server** e deixe nessa tela. |
 | Sem resposta | Nada respondeu nesse IP. Use **Procurar** para achar o Switch, ou confira se o PC e o Switch estão no mesmo Wi-Fi (rede de visitante costuma isolar os aparelhos), se o IP é o que aparece na tela do DBI e se o Switch não entrou em suspensão. |
 | Não achei | O Procurar não achou nenhum DBI na rede. Abra o DBI em **Run FTP server** e confira o Wi-Fi. |
@@ -77,7 +81,7 @@ O Procurar testa os endereços da mesma rede do PC (ex: `192.168.0.1` a `192.168
 
 ## Home server (alternativa)
 
-Na tela **Servidor**, escolha a pasta e clique em **Ligar**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa.
+Na tela **Servidor**, escolha a pasta e clique em **Ligar**. Copie a linha que aparece para a seção `[Network sources]` do `dbi.config`, abra o DBI e escolha **Home server**. Nesse modo você escolhe os arquivos na tela do Switch, então é menos automático. O servidor não tem senha, use só na rede de casa. Ele aceita leitura por partes (`Range`), então dá para ler só o índice de um arquivo ou continuar de um ponto.
 
 ## Cartão SD em FAT32
 

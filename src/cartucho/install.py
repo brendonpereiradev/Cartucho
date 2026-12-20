@@ -12,8 +12,10 @@ deixar rodando de madrugada e retomar se algo parar no meio.
 
 from __future__ import annotations
 
+import ftplib
 import json
 import os
+import posixpath
 import re
 import threading
 import time
@@ -21,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Optional
 
-from .client import CartuchoError, ProgressCallback, StoppedError, SwitchFTP
+from .client import CartuchoError, ProgressCallback, StoppedError, SwitchFTP, normalize_remote
 
 if TYPE_CHECKING:
     from .history import History
@@ -31,6 +33,8 @@ INSTALLABLE_EXTENSIONS = {".nsp", ".nsz", ".xci", ".xcz"}
 # A resposta final do servidor só chega quando o DBI termina de gravar,
 # então o tempo limite precisa ser bem maior que no envio comum.
 INSTALL_TIMEOUT = 900
+# Tempo das conferências rápidas antes e depois do envio.
+CHECK_TIMEOUT = 15
 DEFAULT_STATE_FILE = Path.home() / ".cartucho" / "instalados.json"
 DEFAULT_QUEUE_FILE = Path.home() / ".cartucho" / "fila.json"
 
@@ -283,10 +287,47 @@ class InstallReport:
     skipped: list[Path] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
     stopped: bool = False
+    # Foi para o cartão SD como um arquivo comum, sem instalar.
+    copied: list[Path] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        return not self.failed
+        return not self.failed and not self.copied
+
+
+def only_copies(host: str, port: int, user: str = "anonymous", password: str = "") -> bool:
+    """A porta parece ser a dos arquivos do SD, e não a de instalação?
+
+    Pela documentação do DBI a 6000 instala, então nela nem pergunta. Nas
+    outras, olha se a raiz tem as pastas do cartão SD.
+    """
+    if port == DBI_INSTALL_PORT:
+        return False
+    try:
+        with SwitchFTP(host, port=port, user=user, password=password, timeout=CHECK_TIMEOUT) as sw:
+            return sw.shows_sd_card()
+    except (CartuchoError, OSError, EOFError, ftplib.Error):
+        return False
+
+
+def stayed_on_sd(host: str, port: int, remote_path: str, user: str = "anonymous", password: str = "") -> bool:
+    """Depois do envio: o arquivo ficou guardado no SD em vez de ser instalado?
+
+    Quem instala consome o arquivo. Se não der para conferir, responde que
+    ficou: é melhor não anotar como instalado algo que ninguém confirmou.
+    """
+    try:
+        with SwitchFTP(host, port=port, user=user, password=password, timeout=CHECK_TIMEOUT) as sw:
+            return sw.has_file(remote_path)
+    except (CartuchoError, OSError, EOFError, ftplib.Error):
+        return True
+
+
+def copy_warning(port: int) -> str:
+    return (
+        f"A porta {port} mostra os arquivos do cartão SD, então talvez só copie os jogos sem instalar. "
+        f"No DBI, a porta que instala é a {DBI_INSTALL_PORT}."
+    )
 
 
 def wait_for_switch(
@@ -360,11 +401,13 @@ def group_queue(files: list[Path]) -> list[GameGroup]:
 
 
 # Situações de cada arquivo na fila (mostradas na janela).
-PENDING, SENDING, RETRYING, SENT, SKIPPED, FAILED, STOPPED = (
+PENDING, SENDING, RETRYING, FINISHING, SENT, COPIED, SKIPPED, FAILED, STOPPED = (
     "na fila",
     "enviando",
     "repetindo",
+    "finalizando",
     "enviado",
+    "só copiado",
     "pulado",
     "falhou",
     "parado",
@@ -413,6 +456,7 @@ def install_queue(
     sleep: Optional[Callable[[float], None]] = None,
     history: Optional["History"] = None,
     reconnect_wait: float = 0,
+    on_warning: Optional[Callable[[str], None]] = None,
 ) -> InstallReport:
     """Envia cada arquivo para a porta de instalação do DBI.
 
@@ -433,12 +477,17 @@ def install_queue(
     inteiro de novo.
 
     Cada arquivo enviado ou que falhou vai para ``history``.
+
+    Se a porta mostrar o cartão SD, avisa em ``on_warning`` e confere depois
+    do envio se o arquivo ficou parado lá. Se ficou, ele foi só copiado: não
+    é anotado como instalado e a fila para, para não encher o SD à toa.
     """
     state = state or InstallState(None)
     queue = files if isinstance(files, LiveQueue) else LiveQueue(files)
     sleep = sleep or stoppable_sleep(should_stop)
     report = InstallReport()
     index = 0
+    sd_port: Optional[bool] = None
 
     def status(position: int, file: Path, text: str) -> None:
         if on_status:
@@ -468,6 +517,13 @@ def install_queue(
             status(index, file, SKIPPED)
             continue
 
+        if sd_port is None:
+            sd_port = only_copies(host, port, user, password)
+            if sd_port:
+                log(copy_warning(port))
+                if on_warning:
+                    on_warning(copy_warning(port))
+
         last_error = ""
         started = time.monotonic()
         try:
@@ -482,6 +538,7 @@ def install_queue(
             continue
         attempt = 0
         stopped_now = False
+        copied = False
         for attempt in range(1, retries + 1):
             status(index, file, SENDING if attempt == 1 else RETRYING)
             progress = progress_factory(index, total, file) if progress_factory else None
@@ -523,6 +580,11 @@ def install_queue(
                             stopped_now = True
                             break
                 continue
+            if sd_port and stayed_on_sd(
+                host, port, posixpath.join(normalize_remote(remote_dir), file.name), user, password
+            ):
+                copied = True
+                break
             if history:
                 history.record(file, size, time.monotonic() - started, True, attempt, host, port)
             state.mark_done(file)
@@ -533,6 +595,15 @@ def install_queue(
         else:
             attempt = retries
         queue.finish()
+        if copied:
+            message = f"Foi só copiado para o cartão SD pela porta {port}, sem instalar."
+            if history:
+                history.record(file, size, time.monotonic() - started, False, attempt, host, port, message)
+            report.copied.append(file)
+            status(index, file, COPIED)
+            log(f"[{index}/{total}] {file.name}: {message}")
+            stop_rest()
+            break
         if not state.is_done(file) and (stopped_now or should_stop()):
             status(index, file, STOPPED)
             log(f"[{index}/{total}] {file.name}: parado no meio. Ele vai inteiro de novo da próxima vez.")

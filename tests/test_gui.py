@@ -9,7 +9,7 @@ pytest.importorskip("pytestqt")
 
 from cartucho import settings  # noqa: E402
 from cartucho.gui import MainWindow, create_app  # noqa: E402
-from cartucho.install import FAILED, SENDING, SENT, SKIPPED, STOPPED  # noqa: E402
+from cartucho.install import COPIED, FAILED, FINISHING, SENDING, SENT, SKIPPED, STOPPED  # noqa: E402
 
 
 @pytest.fixture
@@ -360,3 +360,54 @@ def test_parar_com_pular_desligado_nao_reenvia_o_que_foi(window, qtbot, tmp_path
     assert [f.name for f in page.saved_queue.load()] == ["B Grande [0100BBBB00000000].nsp"]
     assert window.btn_test.isEnabled() and window.btn_find.isEnabled()
     assert "Fila parada" in window.log_path.read_text(encoding="utf-8")
+
+
+def sd_folders(switch):
+    for name in ("atmosphere", "switch"):
+        (switch.root / name).mkdir()
+
+
+def test_porta_que_so_copia_avisa_e_da_para_repetir(window, qtbot, tmp_path, fake_switch):
+    sd_folders(fake_switch)
+    page = window.install_page
+    page.add_paths([str(make_games(tmp_path / "jogos"))])
+    window.host_edit.setText(fake_switch.host)
+    page.port.setValue(fake_switch.port)
+    page.wait.setValue(0)
+    page.btn_install.click()
+    qtbot.waitUntil(lambda: not page.running, timeout=15000)
+    statuses = [status for _, rows in child_rows(page.tree) for _, status in rows]
+    assert statuses == [COPIED, STOPPED, STOPPED, STOPPED]
+    assert "só copiado" in page.banner.text() and "6000" in page.banner.text()
+    assert not page.btn_retry.isHidden()
+    assert len(page.saved_queue.load()) == 4  # nada foi dado como instalado
+
+
+def test_testar_avisa_porta_do_sd(window, qtbot, fake_switch):
+    sd_folders(fake_switch)
+    window.host_edit.setText(fake_switch.host)
+    window.files_page.port.setValue(fake_switch.port)
+    window.install_page.port.setValue(fake_switch.port)
+    window.btn_test.click()
+    qtbot.waitUntil(lambda: window.btn_test.isEnabled(), timeout=10000)
+    assert window.pill.text() == "Porta só copia?"
+    assert "6000" in window.conn_hint.text()
+
+
+def test_mostra_velocidade_tempo_e_finalizando(window, tmp_path, monkeypatch):
+    from cartucho import gui
+
+    page = window.install_page
+    jogo = big_file(tmp_path / "jogos", "Jogo [0100AAAA00000000].nsp")
+    page.add_paths([str(jogo)])
+    path = next(iter(page.rows))
+    page.total_bytes = 8 * 1024 * 1024
+    now = [100.0]
+    monkeypatch.setattr(gui.time, "monotonic", lambda: now[0])
+    page.on_progress(path, 0, page.total_bytes)
+    now[0] += 2
+    page.on_progress(path, 4 * 1024 * 1024, page.total_bytes)
+    assert "2.0 MB/s" in page.progress_label.text() and "faltam 2s" in page.progress_label.text()
+    page.on_progress(path, page.total_bytes, page.total_bytes)
+    assert page.rows[path].text(3) == FINISHING
+    assert "Finalizando no Switch" in page.progress_label.text()

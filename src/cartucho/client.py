@@ -22,6 +22,10 @@ CONNECT_TIMEOUT = 20
 # Blocos de 1 MiB deixam a transferência rápida sem gastar muita memória.
 BLOCK_SIZE = 1024 * 1024
 
+# Pastas que aparecem na raiz do cartão SD de um Switch desbloqueado. Duas
+# delas juntas bastam para saber que o servidor mostra o SD.
+SD_FOLDERS = {"atmosphere", "bootloader", "nintendo", "emutendo", "emummc", "switch"}
+
 # Callback de progresso: (bytes_enviados_no_arquivo, tamanho_total_do_arquivo)
 ProgressCallback = Callable[[int, int], None]
 
@@ -176,6 +180,16 @@ class SwitchFTP:
         lines: list[str] = []
         self.ftp.retrlines(f"LIST {path}", lines.append)
         return [entry for entry in map(parse_list_line, lines) if entry]
+
+    def shows_sd_card(self) -> bool:
+        """A raiz deste servidor é o cartão SD? (tem as pastas de sempre)"""
+        names = {e.name.lower() for e in self.listdir("/") if e.is_dir}
+        return len(names & SD_FOLDERS) >= 2
+
+    def has_file(self, path: str) -> bool:
+        """O arquivo está guardado nessa pasta do servidor?"""
+        folder, name = posixpath.split(normalize_remote(path))
+        return any(e.name == name and not e.is_dir for e in self.listdir(folder))
 
     def exists_dir(self, path: str) -> bool:
         current = self.ftp.pwd()

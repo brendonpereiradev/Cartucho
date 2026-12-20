@@ -64,9 +64,12 @@ from .client import (
 )
 from .icons import brand_icon, brand_pixmap, icon
 from .install import (
+    COPIED,
+    DBI_INSTALL_PORT,
     DEFAULT_QUEUE_FILE,
     DEFAULT_STATE_FILE,
     FAILED,
+    FINISHING,
     INSTALLABLE_EXTENSIONS,
     PENDING,
     RETRYING,
@@ -77,11 +80,15 @@ from .install import (
     InstallState,
     LiveQueue,
     SavedQueue,
+    copy_warning,
     find_installables,
     group_queue,
     install_queue,
+    only_copies,
     wait_for_switch,
 )
+from .power import keep_awake
+from .rate import RateMeter
 from .serve import dbi_config_line, local_ip, make_server
 
 # ----------------------------------------------------------------------
@@ -106,13 +113,16 @@ ACCENT_HOVER = "#ff6a48"
 ON_ACCENT = "#160b07"
 OK = "#9ccf7f"
 
+PROBE_COPIES = "so_copia"  # FTP ok, mas a porta de instalação mostra o SD
 LOG_MAX_BYTES = 2 * 1024 * 1024
 MISSING = "sumiu"
 STATUS_COLORS = {
     PENDING: FAINT,
     SENDING: ACCENT,
     RETRYING: ACCENT,
+    FINISHING: ACCENT,
     SENT: OK,
+    COPIED: ACCENT,
     SKIPPED: FAINT,
     FAILED: ACCENT,
     STOPPED: MUTED,
@@ -444,6 +454,7 @@ class Bridge(QObject):
     install_status = Signal(str, str)  # caminho do arquivo, situação
     install_progress = Signal(str, int, int)  # caminho do arquivo, enviados, total
     install_log = Signal(str)
+    install_warning = Signal(str)
     install_done = Signal(object)  # InstallReport ou mensagem de erro
     send_progress = Signal(str, int, int)
     send_done = Signal(str, bool)
@@ -499,6 +510,7 @@ class InstallPage(QWidget):
         self.done_bytes = 0
         self.total_bytes = 0
         self.current_sent = 0
+        self.rate = RateMeter()
         self.running = False
         self.stop_flag = threading.Event()
         self.state_path = DEFAULT_STATE_FILE
@@ -695,6 +707,7 @@ class InstallPage(QWidget):
         self.bridge.install_status.connect(self.on_status)
         self.bridge.install_progress.connect(self.on_progress)
         self.bridge.install_log.connect(self.on_log)
+        self.bridge.install_warning.connect(lambda text: self.show_banner(text, "bad"))
         self.bridge.install_done.connect(self.on_done)
         self.check_saved_queue()
 
@@ -921,6 +934,7 @@ class InstallPage(QWidget):
         self.run_status = {}
         self.current_sent = 0
         self.done_bytes = 0
+        self.rate.reset()
         files = [f for f in files if file_size(f) is not None]
         if not files:
             self.running = False
@@ -941,6 +955,12 @@ class InstallPage(QWidget):
         discover = self.main.discover
 
         def work():
+            # O PC não pode dormir no meio da madrugada. O pedido vale para a
+            # thread que chama, por isso fica aqui dentro.
+            with keep_awake():
+                run()
+
+        def run():
             nonlocal host
             try:
                 host = self.find_host(host, port, wait, discover)
@@ -976,6 +996,7 @@ class InstallPage(QWidget):
                     log=self.bridge.install_log.emit,
                     history=self.history,
                     reconnect_wait=wait * 60,
+                    on_warning=self.bridge.install_warning.emit,
                 )
                 self.bridge.install_done.emit(report)
             except CartuchoError as exc:
@@ -1025,7 +1046,7 @@ class InstallPage(QWidget):
         return [
             Path(row.data(0, Qt.UserRole))
             for row in self.rows.values()
-            if row.text(3) in (FAILED, STOPPED)
+            if row.text(3) in (FAILED, STOPPED, COPIED)
         ]
 
     def retry_failed(self) -> None:
@@ -1033,7 +1054,7 @@ class InstallPage(QWidget):
         if not failed:
             return
         for row in self.rows.values():
-            if row.text(3) in (FAILED, STOPPED):
+            if row.text(3) in (FAILED, STOPPED, COPIED):
                 self._set_status(row, PENDING)
         self.start(failed)
 
@@ -1072,11 +1093,23 @@ class InstallPage(QWidget):
         row = self.rows.get(path)
         if row is None:
             return
+        self.rate.add(time.monotonic(), sent)
         if total and sent < total:
             row.setText(3, f"{SENDING} {sent * 100 // total}%")
             self.current_sent = sent
             self._update_total(sent)
-        self.progress_label.setText(f"{row.text(0)}  ·  {human_size(sent)} de {human_size(total)}")
+        elif total:
+            # Tudo saiu do PC, mas o Switch ainda está gravando.
+            self._set_status(row, FINISHING)
+            self.progress_label.setText(f"{row.text(0)}  ·  Finalizando no Switch...")
+            return
+        text = f"{row.text(0)}  ·  {human_size(sent)} de {human_size(total)}"
+        if self.rate.speed:
+            text += f"  ·  {human_size(self.rate.speed)}/s"
+            left = self.rate.eta(self.total_bytes - self.done_bytes - sent)
+            if left is not None:
+                text += f"  ·  faltam {human_duration(left)}"
+        self.progress_label.setText(text)
 
     def _update_total(self, current: int) -> None:
         if self.total_bytes:
@@ -1108,6 +1141,13 @@ class InstallPage(QWidget):
         if isinstance(result, str):
             self.show_banner(result, "bad")
             self.progress_label.setText(result)
+        elif result.copied:
+            self.show_banner(
+                f"{result.copied[0].name} foi só copiado para o cartão SD, não instalado, e a fila parou. "
+                f"No DBI, use a porta {DBI_INSTALL_PORT}. O arquivo continua no SD e pode ser apagado.",
+                "bad",
+            )
+            self.progress_label.setText("A porta só copia arquivos.")
         elif result.stopped:
             self.show_banner(f"Fila parada. {len(result.installed)} arquivo(s) enviado(s) para instalar.", "info")
             self.progress_label.setText("Parado.")
@@ -1875,6 +1915,9 @@ class MainWindow(QMainWindow):
 
         def work():
             result = {port: probe(host, port) for port in ports}
+            install_port = ports[1]
+            if result[install_port][0] == PROBE_OK and only_copies(host, install_port):
+                result[install_port] = (PROBE_COPIES, "a raiz é o cartão SD")
             self.bridge.connection.emit(result)
 
         threading.Thread(target=work, daemon=True).start()
@@ -1889,6 +1932,9 @@ class MainWindow(QMainWindow):
         if inst == PROBE_OK:
             set_pill(self.pill, "DBI pronto", "pillOk")
             hint = ""
+        elif inst == PROBE_COPIES:
+            set_pill(self.pill, "Porta só copia?", "pillBad")
+            hint = copy_warning(install_port)
         elif send == PROBE_OK:
             set_pill(self.pill, "FTP ok, DBI off", "pillOff")
             hint = (
@@ -1918,6 +1964,7 @@ class MainWindow(QMainWindow):
         self.conn_hint.setVisible(bool(hint))
         names = {
             PROBE_OK: "ok",
+            PROBE_COPIES: "mostra o cartão SD",
             PROBE_CLOSED: "fechada",
             PROBE_NO_ROUTE: "sem resposta",
             PROBE_BAD_HOST: "IP inválido",

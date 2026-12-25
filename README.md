@@ -1,82 +1,87 @@
 <p align="center">
-  <img src="docs/brand/cartucho-logo-animated.svg" width="480" alt="Cartucho, FTP e instalação no Switch">
+  <img src="docs/readme/hero.svg" width="100%" alt="cartucho: manda seus jogos do PC para o Switch pela rede. Um cartucho preto entra na base e uma barra enche bloco por bloco.">
 </p>
 
 <p align="center">
-  App com janela para mandar e instalar arquivos no Nintendo Switch pela rede local, com fila de instalação pelo DBI.
+  <a href="https://github.com/brendonpereiradev/cartucho/releases/latest"><strong>Baixar o Cartucho.exe</strong></a>
+  &nbsp;&nbsp;/&nbsp;&nbsp;
+  <a href="docs/USO.md">Guia de uso</a>
+  &nbsp;&nbsp;/&nbsp;&nbsp;
+  <a href="https://github.com/brendonpereiradev/cartucho/actions/workflows/tests.yml"><img src="https://github.com/brendonpereiradev/cartucho/actions/workflows/tests.yml/badge.svg" alt="Situação dos testes" height="20" align="top"></a>
 </p>
 
----
+Você arrasta os jogos para a janela. O Cartucho monta a fila, manda tudo pela rede de casa e o DBI instala, um por um. Dá para deixar rodando de madrugada.
 
-## Sobre o projeto
+![Tela de instalação do Cartucho, com a fila organizada por jogo e a barra de progresso](docs/tela-instalar.png)
 
-O **Cartucho** manda arquivos do computador para o Nintendo Switch pela rede de casa. Você arrasta os jogos, ele organiza a fila por jogo (base, atualização e DLC) e manda tudo para o DBI instalar, um por um. Dá para deixar rodando de madrugada.
+## A ordem certa, sozinho
 
-![Tela de instalação do Cartucho](docs/tela-instalar.png)
+Pode jogar tudo junto. O Cartucho lê o title ID no nome de cada arquivo, junta o que é do mesmo jogo e só passa para o próximo quando termina.
 
-O Cartucho só transfere arquivos que você já tem no seu computador (seus dumps, saves, homebrew e mods). Ele não baixa, não indica e não distribui jogos.
+<img src="docs/readme/ordem.svg" width="100%" alt="Ordem da fila: primeiro a base, com final 000, depois a atualização, com final 800, e então as DLCs, com final 001 em diante.">
 
-## Funcionalidades
+## Uma noite de fila
 
-- **Instalar**: arraste arquivos ou pastas e ele monta a fila na ordem base, atualização e DLC.
-- **Arquivos**: navega no cartão SD e envia homebrew, mods e saves.
-- **Servidor**: modo "Home server" do DBI, com a linha pronta para o `dbi.config`.
-- **Seu Switch**: acha o Switch na rede sozinho e testa se o FTP e o DBI respondem.
-- **Fila resistente**: espera o DBI voltar se a conexão cair e continua de onde parou.
-- **Atualização automática**: o `Cartucho.exe` se atualiza pelo último Release.
+<img src="docs/readme/noite.svg" width="100%" alt="Exemplo de uma noite. Às 23:00 você clica em Instalar. À 01:10 a rede cai e ele espera o DBI. À 01:25 volta e reenvia só aquele arquivo. Às 06:40 a fila está pronta.">
 
-## Stack
+A conexão caiu? Ele espera o DBI voltar e reenvia só o arquivo que parou. O PC desligou? Na próxima vez aparece **Continuar**. O Switch mudou de IP? Ele procura na rede e segue com o novo.
 
-- **Python 3.10+**: app inteiro, com `ftplib` e `http.server`.
-- **PySide6 (Qt)**: interface com tema escuro.
-- **PyInstaller**: geração do `Cartucho.exe`.
-- **pytest, pytest-qt e pyftpdlib**: testes com servidor FTP falso.
-- **GitHub Actions**: testes em cada push e publicação do Release.
+## Primeira fila
 
-## Como executar
+O PC e o Switch precisam estar na mesma rede, e o Switch precisa do DBI.
 
-**Pré-requisitos**
+1. Abra o `Cartucho.exe`. Não tem instalador e ele se atualiza sozinho.
+2. Coloque o IP do Switch na barra da esquerda, ou use **Procurar**.
+3. Arraste os jogos para **Instalar** e clique em **Instalar**.
+4. No Switch, abra o DBI em **Run FTP server** e deixe nessa tela.
 
-- No Switch, o DBI ou um servidor FTP homebrew (ftpd ou sys-ftpd).
-- O PC e o Switch na mesma rede.
+> [!TIP]
+> Comece com um arquivo pequeno antes de deixar uma fila grande rodando. O guia explica [o que ainda depende de você](docs/USO.md#o-que-ainda-depende-de-você) e [o que fazer se o Testar não responder](docs/USO.md#se-o-testar-não-responder).
 
-**Passo a passo (release)**
+## Também faz
 
-1. Baixe o `Cartucho.exe` na página de [Releases](https://github.com/brendonpereiradev/cartucho/releases/latest) e dê dois cliques. Ele se atualiza sozinho.
-2. Coloque o IP do Switch na barra da esquerda, arraste os jogos para **Instalar** e clique em **Instalar**.
-3. No Switch, abra o DBI em **Run FTP server**.
+| Tela | Para quê |
+|:--|:--|
+| **Arquivos** | Navegar no cartão SD e mandar homebrew, mods e saves, com o DBI, o ftpd ou o sys-ftpd |
+| **Servidor** | Ligar o modo Home server do DBI, com a linha pronta para o `dbi.config` |
+| **Histórico** | Ver tudo o que já foi enviado |
 
-**Passo a passo (código-fonte)**
+## Rodar pelo código
 
-1. Clone e instale:
+Precisa do Python 3.10 ou mais novo. A janela é feita em PySide6, e o envio usa só a biblioteca padrão.
 
-   ```bash
-   git clone https://github.com/brendonpereiradev/cartucho.git
-   cd cartucho
-   python -m venv .venv
-   # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-   pip install .
-   ```
+```bash
+git clone https://github.com/brendonpereiradev/cartucho.git
+cd cartucho
+python -m venv .venv
+```
 
-2. Abra a janela com `cartucho` (ou `python -m cartucho`).
+Ative o ambiente com `.venv\Scripts\activate` no Windows ou `source .venv/bin/activate` no Linux e no macOS. Depois instale e abra:
 
-| Comando | O que faz |
-|---|---|
-| `pip install .` | Instala o Cartucho e o comando `cartucho`. |
-| `cartucho` | Abre a janela. |
-| `pip install -e ".[dev]"` | Instala em modo de desenvolvimento, com as bibliotecas de teste. |
-| `pytest` | Executa os testes. |
+```bash
+pip install .
+```
 
-## Documentação
+```bash
+cartucho
+```
 
-- [Guia de uso](docs/USO.md): dicas da fila, title ID, o que fazer quando o Testar não responde, Home server, atualização automática e como lançar uma versão nova.
+Para mexer no código, instale com as bibliotecas de teste e rode o `pytest`. Os testes usam um servidor FTP falso, então não precisam de um Switch.
 
-## Licença
+```bash
+pip install -e ".[dev]"
+```
 
-MIT. Veja [LICENSE](LICENSE).
+```bash
+pytest
+```
+
+## Só o que é seu
+
+O Cartucho transfere arquivos que você já tem no computador, como seus dumps, saves, homebrew e mods. Ele não baixa, não indica e não distribui jogos. O projeto não tem ligação com a Nintendo nem com o DBI.
 
 ---
 
 <p align="center">
-  Mantido por <a href="https://github.com/brendonpereiradev">Brendon Pereira de Souza</a>
+  <sub>Licença <a href="LICENSE">MIT</a>. Feito por <a href="https://github.com/brendonpereiradev">Brendon Pereira de Souza</a>.</sub>
 </p>

@@ -6,7 +6,8 @@
 | `cartucho-mark-small.svg` | Versão para 21 a 40 px (sem os pinos). |
 | `cartucho-mark-tiny.svg` | Versão para 16 a 20 px (só o cartucho e a etiqueta). |
 | `cartucho-mark-256.png` | A logo em PNG, 256 px. |
-| `cartucho-logo-animated.svg` | Banner do topo do README. A seta da etiqueta desce e a barra enche bloco por bloco, como a fila de instalação. Com `prefers-reduced-motion`, ou num leitor que não anima SVG, mostra o banner parado. |
+| `cartucho-logo-animated.svg` | Banner animado. A seta da etiqueta desce e a barra enche bloco por bloco, como a fila de instalação. Com `prefers-reduced-motion`, ou num leitor que não anima SVG, mostra o banner parado. |
+| `../readme/hero.svg` | Topo do README: o cartucho preto sobre o laranja, entrando na base. |
 
 ## Conceito
 

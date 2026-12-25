@@ -46,7 +46,7 @@ def test_install_queue_envia_e_lembra(fake_switch, tmp_path):
 
     assert report.ok and len(report.installed) == 2
     assert (fake_switch.root / "A.nsp").read_bytes() == b"a" * 100
-    assert (fake_switch.root / "B.NSZ").exists()
+    assert "B.nsz" in [sent.name for sent in fake_switch.root.iterdir()]  # a extensão vai em minúsculas
     saved = json.loads(state_file.read_text(encoding="utf-8"))
     assert set(saved) == {"A.nsp|100", "B.NSZ|50"}
 

@@ -3,7 +3,8 @@ import json
 import pytest
 
 from cartucho.client import CartuchoError
-from cartucho.install import InstallState, find_installables, install_queue, wait_for_switch
+from cartucho.install import InstallState, Pace, find_installables, install_queue, run_queue, wait_for_switch
+from cartucho.transport import Transport
 
 
 def make_games(tmp_path):
@@ -139,3 +140,49 @@ def test_find_installables_ordena_pasta_do_jogo(tmp_path):
         "Meu Jogo Update.nsp",
         "Meu Jogo DLC.nsp",
     ]
+
+
+def test_registro_conta_inicio_e_fim_de_cada_envio(fake_switch, tmp_path):
+    files = find_installables([make_games(tmp_path)])
+    logs = []
+    install_queue(files, host=fake_switch.host, port=fake_switch.port, state=InstallState(None), log=logs.append)
+    assert f"[1/2] A.nsp: enviando 100 B ({fake_switch.host})." in logs
+    assert any(line.startswith("[1/2] A.nsp: enviado para instalação em ") for line in logs)
+
+
+def test_registro_mostra_o_ritmo():
+    now, logs, seen = [100.0], [], []
+    pace = Pace("[1/1] A.nsp", logs.append, lambda *args: seen.append(args), clock=lambda: now[0])
+    mega = 1 << 20
+    for second, sent in ((0, 0), (299, 900), (300, 1200), (301, 1204), (600, 1800)):
+        now[0] = 100 + second
+        pace(sent * mega, 2400 * mega)
+    assert logs == [
+        "[1/1] A.nsp: 1,2 GB de 2,3 GB, 4,0 MB/s.",  # 1200 MB em 300 s
+        "[1/1] A.nsp: 1,8 GB de 2,3 GB, 2,0 MB/s.",  # só os 300 s seguintes
+    ]
+    assert pace.summary() == ""  # ainda não saiu tudo do PC
+    now[0] = 900
+    pace(2400 * mega, 2400 * mega)
+    now[0] = 912
+    assert pace.summary() == " em 13min 20s (3,0 MB/s), mais 12s gravando no Switch"
+    assert len(seen) == 6
+
+
+def test_registro_diz_por_que_caiu(tmp_path):
+    class Falls(Transport):
+        host = "cabo USB"
+        tries = 0
+
+        def wait_ready(self, *args, **kwargs):
+            return True
+
+        def send(self, file, progress, should_stop):
+            self.tries += 1
+            if self.tries == 1:
+                raise CartuchoError("O Switch demorou demais.")
+
+    logs = []
+    files = find_installables([make_games(tmp_path)])[:1]
+    run_queue(files, Falls(), state=InstallState(None), log=logs.append, sleep=lambda _: None, reconnect_wait=1)
+    assert "[1/1] A.nsp: caiu na tentativa 1 de 3. O Switch demorou demais. Esperando o DBI voltar." in logs

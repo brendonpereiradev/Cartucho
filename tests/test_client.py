@@ -3,7 +3,6 @@ import pytest
 from cartucho.client import (
     CartuchoError,
     SwitchFTP,
-    human_size,
     normalize_remote,
     parse_list_line,
     plan_uploads,
@@ -56,7 +55,9 @@ def test_listdir_sem_mlsd_usa_list(fake_switch):
     assert names["arquivo.bin"].size == 3
 
 
-def test_upload_many_mantem_estrutura_de_pasta(fake_switch, tmp_path):
+def test_pasta_vai_com_a_estrutura(fake_switch, tmp_path):
+    from cartucho.client import plan_uploads
+
     pasta = tmp_path / "Mods"
     (pasta / "romfs").mkdir(parents=True)
     (pasta / "romfs" / "a.bin").write_bytes(b"a")
@@ -65,7 +66,7 @@ def test_upload_many_mantem_estrutura_de_pasta(fake_switch, tmp_path):
     solto.write_text("s")
 
     with connect(fake_switch) as sw:
-        sent = sw.upload_many([pasta, solto], "/destino")
+        sent = [sw.upload(local, folder) for local, folder in plan_uploads([pasta, solto], "/destino")]
 
     assert sorted(sent) == [
         "/destino/Mods/b.bin",
@@ -73,6 +74,19 @@ def test_upload_many_mantem_estrutura_de_pasta(fake_switch, tmp_path):
         "/destino/solto.txt",
     ]
     assert (fake_switch.root / "destino" / "Mods" / "romfs" / "a.bin").read_bytes() == b"a"
+
+
+def test_nao_pergunta_da_mesma_pasta_a_cada_arquivo(fake_switch, tmp_path, monkeypatch):
+    asked = []
+    real = SwitchFTP.exists_dir
+    monkeypatch.setattr(SwitchFTP, "exists_dir", lambda self, path: asked.append(path) or real(self, path))
+    with connect(fake_switch) as sw:
+        for n in range(5):
+            arquivo = tmp_path / f"{n}.bin"
+            arquivo.write_bytes(b"x")
+            sw.upload(arquivo, "/atmosphere/contents/mod")
+    assert asked == ["/atmosphere", "/atmosphere/contents", "/atmosphere/contents/mod"]
+    assert len(list((fake_switch.root / "atmosphere" / "contents" / "mod").iterdir())) == 5
 
 
 def test_remove(fake_switch):
@@ -115,9 +129,11 @@ def test_plan_uploads_inexistente(tmp_path):
 
 
 def test_human_size():
+    from cartucho.text import human_size
+
     assert human_size(512) == "512 B"
-    assert human_size(1536) == "1.5 KB"
-    assert human_size(5 * 1024**3) == "5.0 GB"
+    assert human_size(1536) == "1,5 KB"
+    assert human_size(5 * 1024**3) == "5,0 GB"
     assert human_size(None) == "-"
 
 

@@ -22,3 +22,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - run: pip install -e ".[dev]"
       - run: pytest
+
+  cabo-usb:
+    # O cabo USB só existe no Windows: aqui os testes falam com um Switch falso.
+    # Não segura o Release: o Windows do GitHub é um Server e pode não ter MTP.
+    runs-on: windows-latest
+    continue-on-error: true
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest tests/test_wpd.py tests/test_mtp.py tests/test_telas.py

@@ -14,6 +14,21 @@ from pyftpdlib.handlers import FTPHandler, ThrottledDTPHandler  # noqa: E402
 from pyftpdlib.servers import FTPServer  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_real_cable(monkeypatch):
+    """Nenhum teste abre um Switch de verdade que esteja no cabo deste PC."""
+    from cartucho import com, wpd
+
+    real = com.create
+
+    def create(clsid, iid):
+        if clsid in (wpd.CLSID_MANAGER, wpd.CLSID_DEVICE):
+            raise com.ComError(0x80040154)  # classe não registrada
+        return real(clsid, iid)
+
+    monkeypatch.setattr(com, "create", create)
+
+
 class FakeSwitch:
     def __init__(self, root, server, thread):
         self.root = root

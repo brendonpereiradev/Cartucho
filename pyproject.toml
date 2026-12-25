@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cartucho"
-version = "0.6.0"
-description = "Envia arquivos do PC para o Nintendo Switch por FTP na rede local, com fila de instalação pelo DBI"
+version = "1.0.0"
+description = "Envia jogos e arquivos do PC para o Nintendo Switch, pela rede ou pelo cabo USB, com fila de instalação pelo DBI"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Brendon Pereira de Souza" }]
 requires-python = ">=3.10"
 dependencies = ["PySide6-Essentials>=6.6"]
-keywords = ["nintendo-switch", "ftp", "dbi", "homebrew", "pyside6"]
+keywords = ["nintendo-switch", "ftp", "mtp", "usb", "dbi", "homebrew", "pyside6"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Environment :: X11 Applications :: Qt",
@@ -19,7 +19,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "pytest-qt>=4.4", "pyftpdlib>=1.5"]
+# O comtypes só faz o Switch falso dos testes do cabo USB; o Cartucho não precisa dele.
+dev = ["pytest>=7", "pytest-qt>=4.4", "pyftpdlib>=1.5", "comtypes>=1.4; sys_platform == 'win32'"]
 
 [project.gui-scripts]
 cartucho = "cartucho.gui:main"
@@ -31,7 +32,7 @@ Repository = "https://github.com/brendonpereiradev/cartucho"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cartucho = ["fonts/*.ttf", "fonts/OFL.txt"]
+cartucho = ["fonts/*.ttf", "fonts/OFL.txt", "sounds/*.wav"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

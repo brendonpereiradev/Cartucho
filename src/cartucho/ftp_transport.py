@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .client import CartuchoError, ProgressCallback, SwitchFTP, normalize_remote
-from .transport import ShouldStop, Sleep, Transport, never_stop, stoppable_sleep
+from .transport import ShouldStop, Sleep, Transport, never_stop, safe_name, stoppable_sleep
 
 DBI_INSTALL_PORT = 6000
 # A resposta final do servidor só chega quando o DBI termina de gravar,
@@ -34,6 +34,19 @@ def only_copies(host: str, port: int, user: str = "anonymous", password: str = "
     try:
         with SwitchFTP(host, port=port, user=user, password=password, timeout=CHECK_TIMEOUT) as sw:
             return sw.shows_sd_card()
+    except (CartuchoError, OSError, EOFError, ftplib.Error):
+        return False
+
+
+def installs_here(host: str, port: int, user: str = "anonymous", password: str = "") -> bool:
+    """A porta mostra o aviso do DBI de que instala o que chega nela?
+
+    A documentação fala na 6000, mas há DBI (o 921, por exemplo) que instala
+    pela 5000 e nem abre a 6000.
+    """
+    try:
+        with SwitchFTP(host, port=port, user=user, password=password, timeout=CHECK_TIMEOUT) as sw:
+            return sw.shows_install_drop()
     except (CartuchoError, OSError, EOFError, ftplib.Error):
         return False
 
@@ -126,11 +139,12 @@ class FtpTransport(Transport):
         return copy_warning(self.port) if self.shows_sd else None
 
     def send(self, file: Path, progress: Optional[ProgressCallback], should_stop: ShouldStop) -> Optional[str]:
+        name = safe_name(file)
         with SwitchFTP(
             self.host, port=self.port, user=self.user, password=self.password, timeout=self.timeout
         ) as sw:
-            sw.upload(file, self.remote_dir, progress=progress, should_stop=should_stop)
-        remote = posixpath.join(self.remote_dir, file.name)
+            sw.upload(file, self.remote_dir, progress, name, should_stop)
+        remote = posixpath.join(self.remote_dir, name)
         if self.shows_sd and stayed_on_sd(self.host, self.port, remote, self.user, self.password):
             return f"Foi só copiado para o cartão SD pela porta {self.port}, sem instalar."
         return None

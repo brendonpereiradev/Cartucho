@@ -9,6 +9,7 @@ from __future__ import annotations
 import ftplib
 import os
 import posixpath
+import re
 import socket
 import threading
 from dataclasses import dataclass
@@ -26,12 +27,24 @@ BLOCK_SIZE = 1024 * 1024
 # delas juntas bastam para saber que o servidor mostra o SD.
 SD_FOLDERS = {"atmosphere", "bootloader", "nintendo", "emutendo", "emummc", "switch"}
 
+# Onde o DBI instala, a raiz só tem um item, com este aviso no lugar do nome:
+# "Place NSP, NSZ, XCI, XCZ or MSP files here".
+_DROP_HERE = re.compile(r"\bplace\b.*\bnsp\b.*\bhere\b", re.IGNORECASE)
+
 # Callback de progresso: (bytes_enviados_no_arquivo, tamanho_total_do_arquivo)
 ProgressCallback = Callable[[int, int], None]
 
 
 class CartuchoError(Exception):
     """Erro amigável mostrado para o usuário."""
+
+
+class UnconfirmedError(CartuchoError):
+    """O arquivo foi inteiro, mas não deu para saber se o DBI instalou."""
+
+
+class RefusedError(UnconfirmedError):
+    """O arquivo foi inteiro e o DBI recusou por um motivo que mandar de novo não resolve."""
 
 
 class StoppedError(CartuchoError):
@@ -66,6 +79,15 @@ class RemoteEntry:
         return self.name
 
 
+def _why(exc: Exception) -> str:
+    """A causa mais provável de uma conexão que falhou, e o que fazer."""
+    if isinstance(exc, ConnectionRefusedError):
+        return "O FTP está desligado. No DBI, escolha Run FTP server e deixe nessa tela."
+    if isinstance(exc, TimeoutError):
+        return "Nada respondeu. Confira se o PC e o Switch estão na mesma rede e se o Switch não está em suspensão."
+    return f"Confira se o Switch está na mesma rede e se o servidor FTP está ligado. Detalhe: {exc}"
+
+
 class SwitchFTP:
     """Conexão FTP com o Switch.
 
@@ -92,6 +114,8 @@ class SwitchFTP:
         self.timeout = timeout
         self.passive = passive
         self._ftp: Optional[ftplib.FTP] = None
+        # Pastas que já se sabe que existem, para não perguntar a cada arquivo.
+        self._known_dirs: set[str] = set()
 
     # ------------------------------------------------------------------
     # Conexão
@@ -113,13 +137,10 @@ class SwitchFTP:
                 ftp.close()
             except Exception:
                 pass
-            raise CartuchoError(
-                f"Não consegui conectar em {self.host}:{self.port}. "
-                "Confira se o Switch está na mesma rede e se o servidor FTP "
-                f"está ligado. Detalhe: {exc}"
-            ) from exc
+            raise CartuchoError(f"Não consegui conectar em {self.host}:{self.port}. {_why(exc)}") from exc
         ftp.set_pasv(self.passive)
         self._ftp = ftp
+        self._known_dirs = {"/"}
         return self
 
     def close(self) -> None:
@@ -186,6 +207,10 @@ class SwitchFTP:
         names = {e.name.lower() for e in self.listdir("/") if e.is_dir}
         return len(names & SD_FOLDERS) >= 2
 
+    def shows_install_drop(self) -> bool:
+        """A raiz deste servidor é o lugar onde o DBI instala o que chega?"""
+        return any(_DROP_HERE.search(e.name) for e in self.listdir("/"))
+
     def has_file(self, path: str) -> bool:
         """O arquivo está guardado nessa pasta do servidor?"""
         folder, name = posixpath.split(normalize_remote(path))
@@ -204,17 +229,19 @@ class SwitchFTP:
     def mkdir(self, path: str) -> None:
         """Cria a pasta e as pastas-mãe que faltarem (igual ``mkdir -p``)."""
         path = normalize_remote(path)
-        if path == "/":
+        if path in self._known_dirs:
             return
         current = ""
         for part in path.strip("/").split("/"):
             current = f"{current}/{part}"
-            if self.exists_dir(current):
+            if current in self._known_dirs:
                 continue
-            try:
-                self.ftp.mkd(current)
-            except ftplib.error_perm as exc:
-                raise CartuchoError(f"Não consegui criar {current}: {exc}") from exc
+            if not self.exists_dir(current):
+                try:
+                    self.ftp.mkd(current)
+                except ftplib.error_perm as exc:
+                    raise CartuchoError(f"Não consegui criar {current}: {exc}") from exc
+            self._known_dirs.add(current)
 
     def remove(self, path: str) -> None:
         """Apaga um arquivo no Switch."""
@@ -275,9 +302,7 @@ class SwitchFTP:
                 ftp.voidcmd("TYPE I")
                 with ftp.transfercmd(f"STOR {remote_path}") as conn:
                     data[0] = conn
-                    while True:
-                        if stopped.is_set():
-                            break
+                    while not stopped.is_set():
                         block = fh.read(BLOCK_SIZE)
                         if not block:
                             break
@@ -309,25 +334,6 @@ class SwitchFTP:
         except Exception:
             pass
         self._ftp = None
-
-    def upload_many(
-        self,
-        local_paths: Iterable[str | os.PathLike],
-        remote_dir: str = "/",
-        on_file: Optional[Callable[[Path, str], None]] = None,
-        progress: Optional[ProgressCallback] = None,
-    ) -> list[str]:
-        """Envia vários arquivos e pastas.
-
-        Pastas são enviadas com tudo o que tem dentro, mantendo a estrutura.
-        ``on_file(local, remote_dir)`` é chamado antes de cada arquivo.
-        """
-        sent: list[str] = []
-        for local, target_dir in plan_uploads(local_paths, remote_dir):
-            if on_file:
-                on_file(local, target_dir)
-            sent.append(self.upload(local, target_dir, progress=progress))
-        return sent
 
 
 # ----------------------------------------------------------------------
@@ -376,17 +382,6 @@ def parse_list_line(line: str) -> Optional[RemoteEntry]:
     )
 
 
-def human_size(num: Optional[float]) -> str:
-    """1536 -> '1.5 KB'."""
-    if num is None:
-        return "-"
-    for unit in ("B", "KB", "MB", "GB"):
-        if abs(num) < 1024 or unit == "GB":
-            return f"{num:.0f} {unit}" if unit == "B" else f"{num:.1f} {unit}"
-        num /= 1024
-    return f"{num:.1f} GB"
-
-
 def clean_host(text: str) -> str:
     """Deixa só o IP ou nome do Switch.
 
@@ -417,8 +412,6 @@ PROBE_BAD_HOST = "ip_invalido"  # o texto do campo não é um IP ou nome válido
 
 def probe(host: str, port: int, timeout: float = 8, user: str = "anonymous", password: str = "") -> tuple[str, str]:
     """Testa uma porta em duas etapas e diz onde parou: (resultado, detalhe)."""
-    import socket
-
     try:
         sock = socket.create_connection((host, port), timeout=timeout)
         sock.close()

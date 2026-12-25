@@ -17,6 +17,19 @@ from typing import Callable, Iterable, Optional
 from .client import PROBE_OK, probe
 
 
+def this_ip() -> str:
+    """Descobre o IP deste PC na rede local (sem mandar nada pela internet)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # connect() em UDP não envia pacote; só escolhe a interface de saída.
+        sock.connect(("192.168.0.1", 9))
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
 def candidate_hosts(local_ip: str) -> list[str]:
     """Endereços da mesma rede /24 do PC, sem o próprio PC."""
     try:
@@ -27,6 +40,22 @@ def candidate_hosts(local_ip: str) -> list[str]:
         return []
     net = ipaddress.IPv4Network(f"{local_ip}/24", strict=False)
     return [str(h) for h in net.hosts() if h != ip]
+
+
+def different_networks(host: str, local_ip: Optional[str] = None) -> str:
+    """Explica quando o PC e o Switch estão em redes de casa diferentes, ou devolve ""."""
+    if local_ip is None:
+        local_ip = this_ip()
+    try:
+        pc, switch = ipaddress.IPv4Address(local_ip), ipaddress.IPv4Address(host)
+    except ValueError:
+        return ""
+    if any(not ip.is_private or ip.is_loopback or ip.is_link_local for ip in (pc, switch)):
+        return ""
+    pc_net, switch_net = (str(ip).rsplit(".", 1)[0] for ip in (pc, switch))
+    if pc_net == switch_net:
+        return ""
+    return f"O PC está na rede {pc_net}.x e o Switch na {switch_net}.x. Ligue os dois no mesmo Wi-Fi."
 
 
 def port_open(host: str, port: int, timeout: float = 0.6) -> bool:
@@ -53,9 +82,7 @@ def find_switches(
     """
     if hosts is None:
         if local_ip is None:
-            from .serve import local_ip as current_ip
-
-            local_ip = current_ip()
+            local_ip = this_ip()
         hosts = candidate_hosts(local_ip)
     ports = list(ports)
     found: list[tuple[str, int]] = []

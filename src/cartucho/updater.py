@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
-from . import __version__
+from . import __version__, single
 
 REPO = "brendonpereiradev/cartucho"
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -286,6 +286,7 @@ def relaunch(target: Path) -> None:
     # Faz o PyInstaller abrir um Cartucho novo, sem reaproveitar a pasta
     # temporária deste processo (que some quando ele fecha).
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env[single.UPDATED] = "1"  # espera esta janela fechar em vez de voltar para ela
     flags = 0
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]

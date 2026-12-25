@@ -7,15 +7,22 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .client import DEFAULT_PORT
-from .install import DBI_INSTALL_PORT
-from .serve import DEFAULT_HTTP_PORT
+from .files import write_json
+from .ftp_transport import DBI_INSTALL_PORT
+from .mtp import DESTINATIONS, SD
 
 CONFIG_DIR = Path.home() / ".cartucho"
 # Versão do arquivo de configuração. Na 2 o "pular o que já foi instalado"
-# passou a vir ligado para todo mundo, mesmo quem tinha desligado antes.
-CONFIG_VERSION = 2
+# passou a vir ligado para todo mundo, mesmo quem tinha desligado antes. Na 3
+# a porta de instalação 5000 vira 6000: pela documentação do DBI, a 5000 só
+# copia para o cartão SD e nunca instala. Na 4 a janela ficou menor: o tamanho
+# guardado era da antiga.
+CONFIG_VERSION = 4
+NETWORK, CABLE = "rede", "cabo"
 DEFAULTS: dict[str, Any] = {
     "config_version": CONFIG_VERSION,
+    "method": NETWORK,
+    "cable_destination": SD,
     "host": "",
     "send_port": DEFAULT_PORT,
     "send_dest": "/",
@@ -23,8 +30,9 @@ DEFAULTS: dict[str, Any] = {
     "skip_installed": True,
     "wait_minutes": 30,
     "retries": 3,
-    "http_port": DEFAULT_HTTP_PORT,
-    "http_folder": "",
+    "saves_folder": "",  # vazio: Documentos/Cartucho/Saves
+    "sounds": True,
+    "geometry": "",
 }
 
 
@@ -44,15 +52,19 @@ def load(path: Optional[Path] = None) -> dict[str, Any]:
         version = saved.get("config_version", 1)
         if not isinstance(version, int) or version < 2:
             data["skip_installed"] = True
+        if not isinstance(version, int) or version < 3:
+            if data["install_port"] == DEFAULT_PORT:
+                data["install_port"] = DBI_INSTALL_PORT
+        if not isinstance(version, int) or version < 4:
+            data["geometry"] = ""
         data["config_version"] = CONFIG_VERSION
+        if data["method"] not in (NETWORK, CABLE):
+            data["method"] = NETWORK
+        if data["cable_destination"] not in DESTINATIONS:
+            data["cable_destination"] = SD
     return data
 
 
 def save(values: dict[str, Any], path: Optional[Path] = None) -> None:
     path = path or CONFIG_DIR / "config.json"
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        clean = {key: values.get(key, default) for key, default in DEFAULTS.items()}
-        path.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass  # Sem permissão para salvar não deve impedir o uso.
+    write_json(path, {key: values.get(key, default) for key, default in DEFAULTS.items()})

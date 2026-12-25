@@ -74,7 +74,7 @@ class FakeGitHub:
         self.port = self.server.server_address[1]
         self.api = f"http://127.0.0.1:{self.port}/api"
         self.web = f"http://127.0.0.1:{self.port}/releases"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
 
     def close(self):
         self.server.shutdown()

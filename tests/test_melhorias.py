@@ -4,8 +4,9 @@ import json
 
 from cartucho import settings
 from cartucho.discover import candidate_hosts, find_switches
-from cartucho.history import History, human_duration
+from cartucho.history import History
 from cartucho.install import SENT, InstallState, SavedQueue, install_queue
+from cartucho.text import human_duration, plural
 
 
 def test_historico_guarda_envio_ok_e_falha(tmp_path, fake_switch):
@@ -79,6 +80,7 @@ def test_duracao():
     assert human_duration(42) == "42s"
     assert human_duration(125) == "2min 05s"
     assert human_duration(3725) == "1h 02min"
+    assert plural(1, "arquivo") == "1 arquivo" and plural(0, "arquivo") == "0 arquivos"
 
 
 def test_instalados_continuam_pulados(tmp_path, fake_switch):

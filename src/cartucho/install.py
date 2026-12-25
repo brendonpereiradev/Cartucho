@@ -1,20 +1,17 @@
 """Fila de instalação pelo DBI.
 
 A fila (``run_queue``) não sabe como o arquivo chega no Switch: isso é com um
-``Transport`` (veja ``transport.py``). ``install_queue`` é a fila pelo FTP.
+``Transport``: a rede (``ftp_transport.py``) ou o cabo USB (``mtp.py``).
+``install_queue`` é um atalho para a fila pelo FTP.
 
-O DBI tem um servidor FTP com duas portas: na 5000 ele mostra o cartão SD e
-na 6000 ele instala o que recebe. Segundo a documentação do DBI, jogos em
-formato NSP, NSZ, XCI ou XCZ enviados para a porta 6000 são instalados
-automaticamente.
-
-Este módulo envia uma fila de arquivos para essa porta, um por vez, tenta de
-novo quando a conexão cai e guarda o que já foi instalado, para que dê para
-deixar rodando de madrugada e retomar se algo parar no meio.
+Este módulo manda uma fila de arquivos NSP, NSZ, XCI ou XCZ, um por vez,
+tenta de novo quando a conexão cai e guarda o que já foi instalado, para que
+dê para deixar rodando de madrugada e retomar se algo parar no meio.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -22,9 +19,11 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional
 
-from .client import CartuchoError, ProgressCallback, StoppedError
+from .client import CartuchoError, ProgressCallback, StoppedError, UnconfirmedError
+from .contents import key_generation
+from .files import file_size, read_json, write_json
 from .ftp_transport import (  # noqa: F401 - quem usa a fila também importa daqui
     DBI_INSTALL_PORT,
     INSTALL_TIMEOUT,
@@ -33,6 +32,7 @@ from .ftp_transport import (  # noqa: F401 - quem usa a fila também importa daq
     only_copies,
     wait_for_switch,
 )
+from .text import human_duration, human_size, plural
 from .transport import Transport, stoppable_sleep
 
 if TYPE_CHECKING:
@@ -70,10 +70,49 @@ def find_installables(paths: Iterable[str | os.PathLike]) -> list[Path]:
         else:
             raise CartuchoError(f"Arquivo ou pasta não encontrado: {path}")
     # Remove repetidos mantendo a ordem.
-    unique: dict[Path, None] = {}
-    for path in found:
-        unique.setdefault(path.resolve(), None)
-    return order_queue(list(unique))
+    return order_queue(list(dict.fromkeys(path.resolve() for path in found)))
+
+
+@dataclass
+class Scan:
+    """O que saiu da leitura do disco, com o tamanho de cada arquivo da fila."""
+
+    files: list[Path]
+    sizes: dict[Path, Optional[int]]  # None: o arquivo sumiu do PC
+    generations: dict[Path, int]  # a chave que cada um pede (veja contents.py)
+    ignored: int = 0  # arquivos soltos que não são jogo
+    added: int = 0
+
+
+def scan(paths: Iterable[str | os.PathLike], current: Iterable[Path] = ()) -> Scan:
+    """Lê do disco os jogos de ``paths`` e junta com a fila ``current``.
+
+    Uma pasta num HD externo ou na rede pode demorar para responder, então a
+    janela chama isto numa thread. Soltar jogos junto com outros arquivos (um
+    .txt, uma imagem) não barra tudo: os que não são jogo só são contados.
+    """
+    paths, current = [Path(p) for p in paths], list(current)
+    games = [p for p in paths if p.suffix.lower() in INSTALLABLE_EXTENSIONS or not p.is_file()]
+    if paths and not games:
+        raise CartuchoError("Não achei NSP, NSZ, XCI ou XCZ aí.")
+    new = find_installables(games)
+    if paths and not new:
+        raise CartuchoError("Não achei NSP, NSZ, XCI ou XCZ aí.")
+    files = order_queue(list(dict.fromkeys(current + new)))
+    sizes = {file: file_size(file) for file in files}
+    return Scan(
+        files=files,
+        sizes=sizes,
+        generations={file: _generation(file, size) for file, size in sizes.items() if size},
+        ignored=len(paths) - len(games),
+        added=len(files) - len(set(current)),
+    )
+
+
+@functools.lru_cache(maxsize=4096)
+def _generation(file: Path, _size: int) -> int:
+    """Lida uma vez por arquivo: a fila é conferida toda vez que a janela volta para a frente."""
+    return key_generation(file)
 
 
 # ----------------------------------------------------------------------
@@ -153,46 +192,98 @@ def order_queue(files: list[Path]) -> list[Path]:
     return [item.path for _, item in sorted(enumerate(items), key=sort_key)]
 
 
-class InstallState:
-    """Lembra quais arquivos já foram instalados (nome + tamanho)."""
+_VERSION = re.compile(r"[\[(]v(\d+)[\])]", re.IGNORECASE)
+_WHEN = "%Y-%m-%d %H:%M:%S"
 
-    def __init__(self, path: Optional[Path]):
+
+@dataclass(frozen=True)
+class OnSwitch:
+    """O que o próprio Switch diz que tem instalado, lido pelo cabo."""
+
+    versions: dict[int, int]  # title ID -> versão
+    since: float  # quando este Switch entrou no cabo (``time.time()``)
+
+    def has(self, file: Path) -> Optional[bool]:
+        """O Switch tem este arquivo, na mesma versão ou mais novo? None: o nome não diz o que ele é."""
+        title_id = classify(file).title_id
+        if title_id is None:
+            return None
+        installed, version = self.versions.get(title_id), _VERSION.search(file.stem)
+        return installed is not None and (version is None or installed >= int(version.group(1)))
+
+
+class InstallState:
+    """Lembra quais arquivos já foram enviados (nome + tamanho).
+
+    A anotação não sabe o que você apagou do Switch depois. Por isso, com
+    ``on_switch``, vale o que está lá de verdade. ``again`` são os arquivos que
+    você mandou instalar de novo, mesmo já estando no Switch. Com ``skip``
+    desligado nada é pulado, mas o que for enviado continua sendo anotado.
+    """
+
+    def __init__(
+        self,
+        path: Optional[Path],
+        on_switch: Optional[OnSwitch] = None,
+        again: Optional[set[Path]] = None,
+        skip: bool = True,
+    ):
         self.path = path
+        self.skip = skip
+        self.on_switch = on_switch
+        self.again = set() if again is None else again
+        self._lock = threading.Lock()  # a janela pode esquecer um jogo com a fila rodando
         self.done: dict[str, dict] = {}
         if path and path.exists():
             try:
-                loaded = json.loads(path.read_text(encoding="utf-8"))
+                loaded = read_json(path)
             except (OSError, ValueError):
                 loaded = {}
             self.done = loaded if isinstance(loaded, dict) else {}
 
     @staticmethod
-    def key(file: Path) -> str:
-        return f"{file.name}|{file.stat().st_size}"
+    def key(file: Path, size: Optional[int] = None) -> str:
+        if size is None:
+            size = file_size(file)
+        return f"{file.name}|{'?' if size is None else size}"
 
-    def is_done(self, file: Path) -> bool:
-        try:
-            return self.key(file) in self.done
-        except OSError:  # o arquivo sumiu do PC
+    def is_done(self, file: Path, size: Optional[int] = None) -> bool:
+        """Já foi instalado? Com ``size``, responde sem olhar o disco."""
+        if not self.skip or self.path is None or file in self.again:
             return False
+        note = self.done.get(self.key(file, size)) if self.done else None
+        there = self.confirmed(file)
+        if there is None:
+            return note is not None
+        # O DBI lê os jogos uma vez só: o que foi enviado depois ainda não está na lista dele.
+        return there or (note is not None and self._after(note, self.on_switch.since))
+
+    def confirmed(self, file: Path) -> Optional[bool]:
+        """O que o Switch responde. None quando não dá para perguntar a ele."""
+        return self.on_switch.has(file) if self.on_switch else None
+
+    @staticmethod
+    def _after(note: Any, moment: float) -> bool:
+        when = note.get("instalado_em") if isinstance(note, dict) else None
+        return isinstance(when, str) and when >= time.strftime(_WHEN, time.localtime(moment))
 
     def mark_done(self, file: Path) -> None:
-        try:
-            key = self.key(file)
-        except OSError:
-            key = f"{file.name}|?"
-        self.done[key] = {
-            "arquivo": str(file),
-            "instalado_em": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
+        with self._lock:
+            self.again.discard(file)
+            self.done[self.key(file)] = {"arquivo": str(file), "instalado_em": time.strftime(_WHEN)}
+            self._save()
+
+    def forget(self, files: Iterable[Path]) -> None:
+        """Esquece que estes arquivos foram instalados, para mandar de novo."""
+        with self._lock:
+            for file in files:
+                self.again.add(file)
+                self.done.pop(self.key(file), None)
+            self._save()
+
+    def _save(self) -> None:
         if self.path:
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self.done, indent=2, ensure_ascii=False), encoding="utf-8")
-                tmp.replace(self.path)
-            except OSError:
-                pass  # sem permissão para gravar não pode parar a fila
+            write_json(self.path, self.done)
 
 
 class SavedQueue:
@@ -212,24 +303,23 @@ class SavedQueue:
         if not files:
             self.clear()
             return
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"salvo_em": time.strftime("%Y-%m-%d %H:%M:%S"), "arquivos": [str(f) for f in files]}
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.path)
-        except OSError:
-            pass
+        write_json(self.path, {"salvo_em": time.strftime("%Y-%m-%d %H:%M:%S"), "arquivos": [str(f) for f in files]})
 
     def load(self) -> list[Path]:
+        return [f for f in self._read() if f.is_file()]
+
+    def away(self) -> list[Path]:
+        """Os que estão num disco que não está ligado agora: não sumiram, podem voltar."""
+        return [f for f in self._read() if f.anchor and not Path(f.anchor).exists()]
+
+    def _read(self) -> list[Path]:
         if not self.path or not self.path.exists():
             return []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            files = [Path(f) for f in data.get("arquivos", [])]
+            return [Path(f) for f in data.get("arquivos", [])]
         except (OSError, ValueError, AttributeError, TypeError):
             return []
-        return [f for f in files if f.is_file()]
 
     def clear(self) -> None:
         if self.path:
@@ -324,41 +414,18 @@ def group_queue(files: list[Path]) -> list[GameGroup]:
 
 
 # Situações de cada arquivo na fila (mostradas na janela).
-PENDING, SENDING, RETRYING, FINISHING, SENT, COPIED, SKIPPED, FAILED, STOPPED = (
+PENDING, SENDING, RETRYING, FINISHING, SENT, COPIED, SKIPPED, NOTED, FAILED, STOPPED = (
     "na fila",
     "enviando",
     "repetindo",
     "finalizando",
     "enviado",
     "só copiado",
-    "pulado",
+    "já instalado",  # o Switch confirma
+    "já enviado",  # só a anotação do Cartucho diz
     "falhou",
     "parado",
 )
-
-
-@dataclass
-class PreviewRow:
-    """Uma linha da prévia da fila."""
-
-    position: int
-    item: QueueItem
-    size: int
-    already_installed: bool
-
-
-def preview_queue(files: list[Path], state: Optional[InstallState] = None) -> list[PreviewRow]:
-    """Mostra como a fila vai ficar, sem enviar nada."""
-    state = state or InstallState(None)
-    return [
-        PreviewRow(
-            position=index,
-            item=classify(file),
-            size=file.stat().st_size,
-            already_installed=state.is_done(file),
-        )
-        for index, file in enumerate(files, start=1)
-    ]
 
 
 def install_queue(
@@ -389,6 +456,7 @@ def run_queue(
     history: Optional["History"] = None,
     reconnect_wait: float = 0,
     on_warning: Optional[Callable[[str], None]] = None,
+    on_problem: Optional[Callable[[Path, str], None]] = None,
 ) -> InstallReport:
     """Manda cada arquivo pelo ``transport``, um por vez.
 
@@ -405,7 +473,8 @@ def run_queue(
     retoma um arquivo do meio, então a nova tentativa manda o arquivo
     inteiro de novo.
 
-    Cada arquivo enviado ou que falhou vai para ``history``.
+    Cada arquivo enviado ou que falhou vai para ``history``, e o motivo de
+    cada falha ou nova tentativa vai para ``on_problem``.
 
     Se o destino parecer errado, avisa em ``on_warning``. Se um arquivo foi
     só copiado, ele não é anotado como instalado e a fila para, para não
@@ -417,11 +486,25 @@ def run_queue(
     report = InstallReport()
     index = 0
     checked = False
-    host, port = transport.host, transport.port
 
     def status(position: int, file: Path, text: str) -> None:
         if on_status:
             on_status(position, file, text)
+
+    def problem(file: Path, reason: str) -> None:
+        if on_problem:
+            on_problem(file, reason)
+
+    def record(file: Path, size: int, started: float, attempts: int, error: str = "") -> None:
+        if history:
+            seconds = time.monotonic() - started
+            history.record(file, size, seconds, not error, attempts, transport.host, transport.port, error)
+
+    def fail(file: Path, size: int, started: float, attempts: int, reason: str) -> None:
+        record(file, size, started, attempts, reason)
+        report.failed.append((file, reason))
+        problem(file, reason)
+        status(index, file, FAILED)
 
     def stop_rest() -> None:
         rest = queue.pending()
@@ -430,6 +513,42 @@ def run_queue(
             status(index + offset, rest_file, STOPPED)
         report.stopped = True
         log("Fila parada.")
+
+    def send(file: Path, tag: str, total: int) -> _Sent:
+        """Manda um arquivo, repetindo enquanto houver tentativas."""
+        error = why = ""
+        for attempt in range(1, retries + 1):
+            status(index, file, SENDING if attempt == 1 else RETRYING)
+            pace = Pace(tag, log, progress_factory(index, total, file) if progress_factory else None)
+            try:
+                return _Sent(attempt, copied=transport.send(file, pace, should_stop), pace=pace.summary())
+            except StoppedError:
+                return _Sent(attempt, stopped=True)
+            except UnconfirmedError as exc:  # pode ter instalado: não manda tudo de novo
+                return _Sent(attempt, error=str(exc), unconfirmed=True, why=f" ({exc.__cause__})" if exc.__cause__ else "")
+            except CartuchoError as exc:
+                error, why = str(exc), f" ({exc.__cause__})" if exc.__cause__ else ""
+            except OSError as exc:  # o HD externo saiu no meio, por exemplo: os outros jogos seguem
+                error, why = f"Não consegui ler {file.name} no PC: {exc.strerror or exc}.", ""
+            if should_stop():
+                return _Sent(attempt, stopped=True)
+            if attempt == retries:
+                break
+            problem(file, error)
+            if reconnect_wait > 0:
+                log(f"{tag}: caiu na tentativa {attempt} de {retries}. {error}{why} Esperando o DBI voltar.")
+            else:
+                log(f"{tag}: falhou na tentativa {attempt} de {retries}. {error}{why} Tentando de novo em {retry_delay:.0f}s.")
+            sleep(retry_delay)
+            if reconnect_wait > 0:
+                try:
+                    if not transport.wait_ready(reconnect_wait, should_stop, sleep):
+                        return _Sent(attempt, stopped=True)
+                except CartuchoError as wait_error:
+                    return _Sent(attempt, error=str(wait_error))
+            if should_stop():
+                return _Sent(attempt, stopped=True)
+        return _Sent(retries, error=error, why=why)
 
     while True:
         if should_stop():
@@ -440,13 +559,18 @@ def run_queue(
             break
         index += 1
         total = index + len(queue.pending())
+        tag = f"[{index}/{total}] {file.name}"
+        size, started = file_size(file), time.monotonic()
 
-        if state.is_done(file):
-            log(f"[{index}/{total}] {file.name}: já instalado antes, pulando.")
+        if state.is_done(file, size):
+            log(f"{tag}: já foi antes, pulando.")
             report.skipped.append(file)
             status(index, file, SKIPPED)
             continue
-
+        if size is None:
+            fail(file, 0, started, 0, "O arquivo sumiu do PC antes de ser enviado.")
+            log(f"{tag}: o arquivo sumiu do PC antes de ser enviado.")
+            continue
         if not checked:
             checked = True
             warning = transport.check()
@@ -455,87 +579,89 @@ def run_queue(
                 if on_warning:
                     on_warning(warning)
 
-        last_error = ""
-        started = time.monotonic()
-        try:
-            size = file.stat().st_size
-        except OSError:
-            message = "O arquivo sumiu do PC antes de ser enviado."
-            if history:
-                history.record(file, 0, 0, False, 0, host, port, message)
-            report.failed.append((file, message))
-            status(index, file, FAILED)
-            log(f"[{index}/{total}] {file.name}: {message}")
-            continue
-        attempt = 0
-        stopped_now = False
-        copied: Optional[str] = None
-        for attempt in range(1, retries + 1):
-            status(index, file, SENDING if attempt == 1 else RETRYING)
-            progress = progress_factory(index, total, file) if progress_factory else None
-            try:
-                copied = transport.send(file, progress, should_stop)
-            except StoppedError:
-                stopped_now = True
-                break
-            except CartuchoError as exc:
-                last_error = str(exc)
-                if should_stop():
-                    stopped_now = True
-                    break
-                if attempt < retries:
-                    if reconnect_wait > 0:
-                        log(
-                            f"[{index}/{total}] {file.name}: a conexão caiu na tentativa {attempt} "
-                            f"de {retries}. Esperando o DBI voltar."
-                        )
-                        sleep(retry_delay)
-                        try:
-                            if not transport.wait_ready(reconnect_wait, should_stop, sleep):
-                                stopped_now = True
-                                break
-                        except CartuchoError as wait_error:
-                            last_error = str(wait_error)
-                            break
-                    else:
-                        log(
-                            f"[{index}/{total}] {file.name}: falhou na tentativa {attempt} "
-                            f"de {retries}. Tentando de novo em {retry_delay:.0f}s."
-                        )
-                        sleep(retry_delay)
-                        if should_stop():
-                            stopped_now = True
-                            break
-                continue
-            if copied:
-                break
-            if history:
-                history.record(file, size, time.monotonic() - started, True, attempt, host, port)
-            state.mark_done(file)
-            report.installed.append(file)
-            status(index, file, SENT)
-            log(f"[{index}/{total}] {file.name}: enviado para instalação.")
-            break
-        else:
-            attempt = retries
+        log(f"{tag}: enviando {human_size(size)} ({transport.host}).")
+        sent = send(file, tag, total)
         queue.finish()
-        if copied:
-            if history:
-                history.record(file, size, time.monotonic() - started, False, attempt, host, port, copied)
-            report.copied.append(file)
-            status(index, file, COPIED)
-            log(f"[{index}/{total}] {file.name}: {copied}")
+        if sent.stopped:
+            status(index, file, STOPPED)
+            log(f"{tag}: parado no meio. Ele vai inteiro de novo da próxima vez.")
             stop_rest()
             break
-        if not state.is_done(file) and (stopped_now or should_stop()):
-            status(index, file, STOPPED)
-            log(f"[{index}/{total}] {file.name}: parado no meio. Ele vai inteiro de novo da próxima vez.")
-            continue  # o começo do laço marca o resto como parado
-        if not state.is_done(file):
-            if history:
-                history.record(file, size, time.monotonic() - started, False, attempt, host, port, last_error)
-            report.failed.append((file, last_error))
-            status(index, file, FAILED)
-            log(f"[{index}/{total}] {file.name}: desisti depois de {retries} tentativas. {last_error}")
+        if sent.error:
+            fail(file, size, started, sent.attempts, sent.error)
+            tries = "" if sent.unconfirmed else f"desisti depois de {plural(sent.attempts, 'tentativa')}. "
+            log(f"{tag}: {tries}{sent.error}{sent.why}")
+            continue
+        if sent.copied:
+            record(file, size, started, sent.attempts, sent.copied)
+            report.copied.append(file)
+            problem(file, sent.copied)
+            status(index, file, COPIED)
+            log(f"{tag}: {sent.copied}")
+            stop_rest()
+            break
+        record(file, size, started, sent.attempts)
+        state.mark_done(file)
+        report.installed.append(file)
+        status(index, file, SENT)
+        log(f"{tag}: enviado para instalação{sent.pace}.")
 
     return report
+
+
+@dataclass
+class _Sent:
+    """Como terminou o envio de um arquivo."""
+
+    attempts: int
+    error: str = ""
+    unconfirmed: bool = False
+    stopped: bool = False
+    copied: Optional[str] = None
+    pace: str = ""
+    why: str = ""  # a resposta do Windows, só para o registro
+
+
+class Pace:
+    """Anota no registro o ritmo do envio de um arquivo.
+
+    Sem isso, uma fila lenta que dá certo não deixa pista nenhuma. O tempo
+    depois do último byte fica separado: é o DBI terminando de gravar.
+    """
+
+    INTERVAL = 300  # segundos entre duas anotações
+
+    def __init__(
+        self,
+        tag: str,
+        log: Callable[[str], None],
+        progress: Optional[ProgressCallback] = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.tag, self.log, self.progress, self.clock = tag, log, progress, clock
+        self.began = self.noted = clock()
+        self.noted_bytes = self.total = 0
+        self.all_out: Optional[float] = None
+
+    def __call__(self, sent: int, total: int) -> None:
+        now = self.clock()
+        self.total = total
+        if sent >= total:
+            if self.all_out is None:
+                self.all_out = now
+        elif now - self.noted >= self.INTERVAL:
+            speed = human_size((sent - self.noted_bytes) / (now - self.noted))
+            self.log(f"{self.tag}: {human_size(sent)} de {human_size(total)}, {speed}/s.")
+            self.noted, self.noted_bytes = now, sent
+        if self.progress:
+            self.progress(sent, total)
+
+    def summary(self) -> str:
+        """' em 4min 10s (3,9 MB/s), mais 12s gravando no Switch'."""
+        if self.all_out is None:
+            return ""
+        sending, ending = self.all_out - self.began, self.clock() - self.all_out
+        text = f" em {human_duration(sending)}"
+        if sending >= 1:
+            text += f" ({human_size(self.total / sending)}/s)"
+        return f"{text}, mais {human_duration(ending)} gravando no Switch" if ending >= 1 else text

@@ -1,6 +1,9 @@
+import json
+import threading
+
 from cartucho import settings
-from cartucho.install import game_title, group_queue, preview_queue, InstallState
-from cartucho.serve import dbi_config_line
+from cartucho.files import write_json
+from cartucho.install import game_title, group_queue, InstallState
 
 
 def test_settings_ida_e_volta(tmp_path):
@@ -26,7 +29,7 @@ def test_game_title():
     assert game_title(Path("Jogo Legal (DLC).nsp")) == "Jogo Legal"
 
 
-def test_group_e_preview(tmp_path):
+def test_group_e_estado(tmp_path):
     files = []
     for name in ["A [0100AAAA00000000].nsp", "A [0100AAAA00000800].nsp", "B [0100BBBB00000000].nsp"]:
         f = tmp_path / name
@@ -36,13 +39,11 @@ def test_group_e_preview(tmp_path):
     assert [(g.title, len(g.items)) for g in groups] == [("A", 2), ("B", 1)]
     state = InstallState(tmp_path / "s.json")
     state.mark_done(files[0])
-    rows = preview_queue(files, state)
-    assert [r.already_installed for r in rows] == [True, False, False]
-    assert rows[1].item.kind == "atualização" and rows[1].size == 2
-
-
-def test_dbi_config_line():
-    assert dbi_config_line("192.168.0.10", 8000) == "Cartucho=ApacheHTTP|http://192.168.0.10:8000/"
+    assert [state.is_done(f) for f in files] == [True, False, False]
+    assert state.is_done(files[0], size=2) and not state.is_done(files[0], size=3)
+    assert groups[0].items[1].kind == "atualização"
+    state.forget(files[:1])
+    assert not InstallState(state.path).is_done(files[0])
 
 
 def test_brand_icon_has_all_sizes(qtbot):
@@ -56,3 +57,13 @@ def test_brand_icon_has_all_sizes(qtbot):
     # O canto do ladrilho é transparente e o centro (o cartucho) não.
     assert image.pixelColor(0, 0).alpha() == 0
     assert image.pixelColor(image.width() // 2, image.height() // 2).alpha() == 255
+
+
+def test_grava_mesmo_com_alguem_lendo(tmp_path):
+    """No Windows, trocar um arquivo que está aberto falha: um jogo instalado sumia da lista."""
+    path = tmp_path / "instalados.json"
+    assert write_json(path, {"antes": 1})
+    reading = path.open(encoding="utf-8")
+    threading.Timer(0.1, reading.close).start()
+    assert write_json(path, {"depois": 2})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"depois": 2}
